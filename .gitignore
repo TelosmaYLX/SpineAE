@@ -1,0 +1,32 @@
+# Local agent instructions & internal development notes
+/AGENTS.md
+/docs/STATUS.md
+/docs/Spine_for_AE_*.md
+/tests/host/mesh-overlay.md
+
+# Local, read-only SDKs, runtimes, and sample assets
+/docs/AfterEffectsSDK_*/
+/docs/aegp-suites/
+/SpineOfficialRuntime/
+/SpineSampleProject/
+/temp/
+*.spine
+*.aep
+*.aepx
+/spine-runtimes-*.zip
+
+# Build outputs, CMake, IDE, Python, and OS artifacts
+/.vs/
+/.vscode/
+/.idea/
+/build*/
+/out/
+/dist/
+CMakeUserPresets.json
+*.user
+__pycache__/
+*.pyc
+*.dmp
+*.tmp
+Thumbs.db
+.DS_Store

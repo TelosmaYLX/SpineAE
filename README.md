@@ -1,0 +1,198 @@
+<div align="center">
+
+# SpineAE
+
+**Adobe After Effects 原生 C++ Spine 动画渲染效果与停靠式控制台插件**
+
+[![Platform](https://img.shields.io/badge/Platform-Windows%20x64-0078D6?logo=windows&logoColor=white)](#系统要求)
+[![Spine](https://img.shields.io/badge/Spine-3.5%20--%205.0-FF6F00)](#支持的-spine-版本)
+[![Renderer](https://img.shields.io/badge/Renderer-CPU%20%2B%20CUDA-76B900?logo=nvidia&logoColor=white)](#核心特性)
+[![License](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
+
+**简体中文** | [English](README.en.md)
+
+[核心特性](#核心特性) · [安装与快速上手](#安装与快速上手) · [完整使用手册](docs/USER_GUIDE.md) · [从源码构建](#从源码构建) · [项目结构](#项目结构)
+
+</div>
+
+---
+
+**SpineAE** 是一款面向 Windows x64 平台 Adobe After Effects 的原生单文件插件（`SpineAE.aex`），集成了 **AEIO 素材导入器**、**GPU/CPU 渲染效果** 与 **原生停靠控制台面板**。插件静态链接了 Spine **3.5 至 5.0** 九条版本线的官方运行库，按骨架内容自动路由版本，支持在同一合成内混用不同版本的 JSON 与二进制骨架（`.json` / `.skel` / `.bytes`）。
+
+---
+
+## 核心特性
+
+- **九版运行库合一**：原生支持 Spine **3.5、3.6、3.7、3.8、4.0、4.1、4.2、4.3、5.0**，按文件头自动识别 JSON / 二进制骨架并路由运行库，单文件 `SpineAE.aex` 交付，运行时不解压额外 DLL。
+- **六轨时间轴编排**：内置主轨 + 5 条叠加轨、覆盖 / 增量叠加模式、自动与手动过渡、自动吸附与主轨吸附、逐帧与整轮伸缩、单段动画速度 / 裁入 / 淡出 / 翻转、浮动宽屏时间轴，并与 AE 工程历史共享撤销与重做。
+- **合成视图 Gizmo 与绑定控制**：在 AE 合成视图直接渲染骨骼、名称、裁剪、路径与点附件参考线（不增加额外图层、不进入最终渲染）；支持视图拾取、世界 / 本地骨骼手柄拖动预览，以及骨骼、IK、滑块、路径、变换约束控制层和 AE 蒙版驱动 Spine 路径约束。
+- **逐帧烘焙与自动精简**：一键将骨骼或点附件轨迹烘焙为标准 AE 空对象（支持 3D 与父级坐标系换算）、将路径与裁剪附件烘焙为形状图层或蒙版路径，支持仅烘焙工作区及自动精简冗余关键帧。
+- **绘制顺序拆层与插槽贴图替换**：按深度动态拆层或固定提取不相邻插槽；单层最多支持 8 个插槽的动态贴图替换（支持「继承原网格」「自由替换」「自适应网格」三种模式及独立变换关键帧）。
+- **物理模拟与外部运动惯性**：支持 Spine 4.2+ 物理约束、硬切连续物理、AE 图层 / 父级链 / 表达式运动驱动惯性、附加风力 / 重力关键帧与预热时间。
+- **高保真渲染与色彩管理**：CPU 与原生 CUDA 共享光栅化算法，支持 8 / 16 / 32 位浮点、多帧渲染（MFR）、独立区域三线性 Mipmap、ICC 与 OpenColorIO（OCIO）工作空间、Spine 5.0 扩展混合模式与嵌套合并组，以及循环帧复用缓存。
+- **完整生产工作流**：原生对接 AE「收集文件」、全工程素材检查与批量重定位、带冲突解决的无损素材重载 / 替换、事件标记写入与音效图层自动排布、完整支持 `aerender` 渲染节点。
+- **中英文双语与界面缩放**：支持简体中文与 English 切换，提供 80%–150% 独立界面缩放。
+
+---
+
+## 支持的 Spine 版本
+
+| 版本线 | 官方运行库 | 格式支持 |
+| --- | --- | --- |
+| `3.5`、`3.6` | `spine-c` | JSON / `.skel` / `.bytes`（含骨骼与网格增量叠加） |
+| `3.7`、`3.8`、`4.0`、`4.1` | `spine-cpp` | JSON / `.skel` / `.bytes` |
+| `4.2` | `spine-cpp` | JSON / `.skel` / `.bytes`（含物理约束、风力 / 重力） |
+| `4.3`、`5.0`（Beta） | `spine-cpp` | JSON / `.skel` / `.bytes`（含滑块约束、5.0 混合模式与分组） |
+
+---
+
+## 系统要求
+
+- **操作系统**：Windows 10 / 11（x64）
+- **宿主软件**：Adobe After Effects（Windows x64；开发与验证基线为 AE 2027，核心套件采用向下兼容设计）
+- **显卡（可选）**：支持 CUDA 的 NVIDIA 显卡自动启用 GPU 加速；无 CUDA 环境自动使用多线程 CPU 渲染
+
+---
+
+## 安装与快速上手
+
+### 安装插件
+
+1. 从 [Releases](https://github.com/TelosmaYLX/SpineAE/releases) 下载（或按[下方步骤](#从源码构建)自行编译）`SpineAE.aex`。
+2. 关闭 After Effects，将 `SpineAE.aex` 复制到 AE 安装目录下的 `Support Files\Plug-ins\`。
+3. 启动 After Effects。
+
+### 三步上手
+
+1. **导入骨架**：打开合成后，通过菜单 **文件 → 导入 → 导入 Spine 动画** 选择骨架文件或目录；或打开控制台直接从资源管理器拖入 `.json`、`.skel`、`.bytes`。
+2. **调整基础参数**：选中 Spine 主图层，按 `F3` 打开 **效果控件**，可替换文件、切换动画、调节变换与物理参数，或展开「视图」勾选合成参考线。
+3. **打开停靠面板**：在效果控件点击 **打开控制台**，或通过菜单 **窗口 → SpineAE** 打开停靠面板，进行骨骼控制、烘焙、六轨编排、皮肤组合、事件音效、绘制顺序拆层与贴图替换。
+
+> [!TIP]
+> 控制台右上角齿轮菜单可切换 **简体中文 / English**（重启 AE 生效）、调节 80%–150% 界面缩放，以及管理整个工程的 Spine 素材。
+
+### 文档导航
+
+完整功能说明、快捷键与细节规范已整理至 **[完整使用手册（docs/USER_GUIDE.md）](docs/USER_GUIDE.md)**：
+
+| 章节 | 涵盖内容 |
+| --- | --- |
+| [参考线与视图拾取](docs/USER_GUIDE.md#合成中的参考线) | 骨骼 / 名称 / 裁剪 / 路径 / 点附件 Gizmo、框选与重叠轮选 |
+| [控制台与骨骼控制](docs/USER_GUIDE.md#控制台) | 图层锁定、骨骼手柄（世界 / 本地）、控制层、烘焙与关键帧精简 |
+| [约束与蒙版路径](docs/USER_GUIDE.md#约束控制) | IK、滑块、路径与变换约束、AE 蒙版驱动 Spine 路径 |
+| [六轨时间轴编排](docs/USER_GUIDE.md#六轨编排) | 浮动时间轴、吸附、循环次数、单段调速 / 裁入 / 淡出 / 翻转、混合模式 |
+| [绘制顺序与贴图替换](docs/USER_GUIDE.md#从绘制顺序拆层) | 动态拆层、固定提取、继承网格 / 自由 / 自适应贴图替换 |
+| [物理模拟与色彩缓存](docs/USER_GUIDE.md#物理模拟与预热) | 连续物理、图层运动惯性、Mipmap、ICC / OCIO、循环帧复用 |
+| [素材更新与收集文件](docs/USER_GUIDE.md#从-spine-更新已有编排) | 冲突重绑、事件标记与音效排布、AE 原生「收集文件」打包移交 |
+
+---
+
+## 渲染节点
+
+渲染节点同样只需在 `Support Files\Plug-ins\` 中安装 `SpineAE.aex`。可直接使用 `aerender.exe`，也可通过 [tools/SpineRender.ps1](tools/SpineRender.ps1) 启动无界面渲染：
+
+```powershell
+.\tools\SpineRender.ps1 -Project 'C:\Projects\main.aep' -Renderer 'C:\Program Files\Adobe\Adobe After Effects\Support Files\aerender.exe' -comp Main
+```
+
+---
+
+## 从源码构建
+
+本仓库不包含第三方闭源 SDK 或上游运行库源码，Fork 或克隆仓库后按以下步骤即可在本地完整构建与运行测试。
+
+### 1. 准备构建环境
+
+- **Visual Studio 2022 或更高版本**（安装「使用 C++ 的桌面开发」、`x64` 生成工具以及 `vcpkg` 组件）
+- **CMake**（>= 3.23）、**Ninja**、**Python 3**、**Git**
+- **Adobe After Effects SDK**：从 [Adobe 开发者网站](https://developer.adobe.com/after-effects/) 下载 Windows 版 After Effects SDK（推荐使用最新 AE SDK 以启用完整特性，旧版 SDK 会自动降级编译），解压到 `docs/AfterEffectsSDK_<版本>_win/`（CMake 会自动探测该目录及 `AE_SDK` 环境变量，也可在配置时通过 `-DAE_SDK="你的\SDK路径"` 指定）。
+
+### 2. 拉取官方 Spine 运行库与示例
+
+运行脚本自动按 [tools/spine-snapshots.txt](tools/spine-snapshots.txt) 从 [EsotericSoftware/spine-runtimes](https://github.com/EsotericSoftware/spine-runtimes) 拉取 9 条版本线的官方运行库与 Spineboy 样例（不会覆盖已有目录）：
+
+```powershell
+python tools/fetch_spine.py
+```
+
+脚本会生成本地只读目录 `SpineOfficialRuntime/<版本>/` 与 `SpineSampleProject/<版本>/spineboy__export/`（均已加入 `.gitignore`）。
+
+### 3. 准备 CUDA 编译工具（可选）
+
+- 若本机已安装 **CUDA 12.8 Toolkit**，可直接跳过本步。
+- 若未安装完整 CUDA Toolkit 但希望启用 GPU 渲染，可下载仅构建期使用的 NVRTC 与头文件：
+  ```powershell
+  python -m pip install --no-deps --require-hashes -r tools/cuda-requirements.txt --target build/cuda
+  ```
+- 若仅构建纯 CPU 版本，在 CMake 配置时传入 `-DSAE_CUDA=OFF` 即可。
+
+### 4. 编译与运行测试
+
+在 **x64 Native Tools Command Prompt for VS** 或 PowerShell 中执行（首次构建会自动下载并静态编译 `libwebp`、`Little CMS` 与 `OpenColorIO`）：
+
+```powershell
+# 使用自动探测的 AE SDK（docs/AfterEffectsSDK_*/Examples 或 AE_SDK 环境变量）一键构建
+.\build.cmd
+
+# 运行全部单元测试与集成测试
+ctest --test-dir build --output-on-failure
+```
+
+如需自定义 AE SDK 路径或关闭 CUDA，请先在 VS x64 开发者终端执行一次 CMake 配置，再执行构建：
+
+```powershell
+cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DAE_SDK="C:\path\to\AfterEffectsSDK\Examples"
+cmake --build build --parallel
+ctest --test-dir build --output-on-failure
+```
+
+构建产物位于：
+- `dist/SpineAE.aex` — 单文件 AE 插件（所有 Spine 运行库与图像/色彩库均静态链接）
+- `dist/licenses/` — 自动收集的第三方开源与运行时许可文件
+- `build/bin/spinecheck.exe` — 离线骨架检查与 CPU 渲染命令行工具
+
+---
+
+## 项目结构
+
+```text
+SpineAE/
+├── include/sae/          # 跨模块公共头文件与纯 C 运行时 ABI 契约
+├── src/
+│   ├── assets/           # 按内容探测骨架/图集/散图、图像解码与文件指纹
+│   ├── time/             # 变速曲线积分、多轨时间轴与事件求值
+│   ├── runtime/          # 按版本符号隔离的 Spine 3.5–5.0 静态适配器
+│   ├── engine/           # 版本路由、只读资产缓存、并发求值上下文与几何变换
+│   ├── render/           # 统一三角形绘制管线（CPU 多线程光栅化 + CUDA 后端）
+│   └── ae/
+│       ├── model/        # 参数表、名称持久化绑定与面板视图状态（无 AE SDK 依赖）
+│       ├── shared/       # AE 套件封装、编码与内存句柄工具
+│       ├── effect/       # SmartFX 渲染、合成视图 Gizmo 绘制与拾取、帧缓存
+│       ├── project/      # 工程写入、关键帧 / 撤销组、拆层、贴图替换与音效排布
+│       ├── panel/        # Windows 原生深色停靠面板、时间轴与弹窗控件
+│       └── console/      # AEGP 插件入口、AEIO 素材导入器与命令分派
+├── tests/                # 离线单元测试、模块边界检查（architecture.py）与宿主回归驱动
+├── tools/                # 依赖拉取、构建辅助脚本、spinecheck CLI 与渲染节点脚本
+├── third_party/          # nlohmann/json 头文件
+├── docs/                 # 用户使用手册（中 / 英）
+├── CMakeLists.txt        # 根构建配置
+└── build.cmd             # Windows 一键构建脚本
+```
+
+---
+
+## 参与贡献
+
+欢迎提交 Issue 与 Pull Request！
+
+1. Fork 本仓库并创建功能或修复分支。
+2. 遵循仓库的模块分层边界——`ctest` 中的 `architecture` 用例会自动校验头文件与模块依赖规则。
+3. 为新功能或 Bug 修复补充对应的回归测试，并确保 `ctest --test-dir build --output-on-failure` 全部通过。
+4. 请勿在代码、文档或测试中提交任何第三方商业素材、私有工程路径或个人环境配置。
+
+---
+
+## 许可协议
+
+- 本项目源代码采用 [MIT License](LICENSE) 开源。
+- 构建期拉取并静态链接的 Spine 官方运行库遵循 Esoteric Software 的 [Spine Runtimes License](https://esotericsoftware.com/spine-runtimes-license) 与 [Spine Editor License（第 2 条）](https://esotericsoftware.com/spine-editor-license)。使用或再分发包含 Spine 运行库的编译产物时，请随附构建生成的 `dist/licenses/` 并确保符合相应的 Spine Editor 许可要求。

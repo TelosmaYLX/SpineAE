@@ -1,0 +1,198 @@
+<div align="center">
+
+# SpineAE
+
+**Native C++ Spine Animation Renderer & Dockable Console Plugin for Adobe After Effects**
+
+[![Platform](https://img.shields.io/badge/Platform-Windows%20x64-0078D6?logo=windows&logoColor=white)](#requirements)
+[![Spine](https://img.shields.io/badge/Spine-3.5%20--%205.0-FF6F00)](#supported-spine-versions)
+[![Renderer](https://img.shields.io/badge/Renderer-CPU%20%2B%20CUDA-76B900?logo=nvidia&logoColor=white)](#key-features)
+[![License](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
+
+[简体中文](README.md) | **English**
+
+[Key Features](#key-features) · [Installation & Quick Start](#installation--quick-start) · [User Guide](docs/USER_GUIDE.en.md) · [Building from Source](#building-from-source) · [Project Structure](#project-structure)
+
+</div>
+
+---
+
+**SpineAE** is a native Windows x64 single-file plugin (`SpineAE.aex`) for Adobe After Effects that bundles an **AEIO footage importer**, a **CPU/CUDA rendering effect**, and a **native dockable console panel**. It statically links the official Spine runtimes across nine version lines (**3.5 through 5.0**), detects the skeleton version automatically from file headers, and supports mixing different Spine versions (`.json`, `.skel`, `.bytes`) within the same composition.
+
+---
+
+## Key Features
+
+- **Nine Spine Runtimes in One File**: Native support for Spine **3.5, 3.6, 3.7, 3.8, 4.0, 4.1, 4.2, 4.3, and 5.0**. Automatically detects JSON and binary skeletons by content and routes them to isolated static adapters. Ships as a single `SpineAE.aex` with no runtime DLL extraction.
+- **6-Track Animation Sequencer**: Main track + 5 overlay tracks, overwrite/additive blending, automatic overlap & manual transitions, auto-snapping & main-track gap snapping, cycle-stepped trimming, per-clip speed / trim-in / fade-out / flip, floating wide timeline window, and full integration with After Effects Undo/Redo.
+- **Viewport Gizmos & Rig Controllers**: Renders bones, labels, clipping polygons, paths, and point attachments directly in the AE Composition Viewer (zero extra layers, excluded from final render). Supports viewport picking, world/local bone transform handles with live preview, AE Null controllers for bones & IK, sliders, path & transform constraints, and AE Mask-driven Spine path constraints.
+- **Baking & Keyframe Reduction**: Bake bones and point attachments to standard AE Nulls (with 3D and arbitrary parent-chain coordinate conversion), or bake path/clipping attachments to AE Shape Layers or Masks. Supports AE Work Area scoping and automatic redundant keyframe reduction.
+- **Draw-Order Layer Splitting & Slot Texture Replacement**: Dynamically split characters by draw depth or extract non-adjacent slots into fixed layers. Replace textures on up to 8 slots per master layer using **Inherit Mesh**, **Free**, or **Adaptive Mesh** modes with independent keyframeable transforms.
+- **Physics Simulation & Layer Motion Inertia**: Full Spine 4.2+ physics support, continuous physics across hard cuts, AE layer/parent/expression motion inertia, keyframeable additive wind & gravity, and warmup pre-roll.
+- **High-Fidelity Rendering & Color Management**: Unified rasterization across multi-threaded CPU and native CUDA backends, 8/16/32-bit float support, Multi-Frame Rendering (MFR), per-region trilinear mipmaps, ICC & OpenColorIO (OCIO) working spaces, Spine 5.0 blend modes & nested combine groups, and loop frame caching.
+- **Production & Render Farm Ready**: Native AE **Collect Files** integration, project-wide asset audit & batch relink, lossless reload/replace with interactive conflict mapping, event markers & audio layer arrangement, and headless `aerender` support.
+- **Bilingual UI & DPI Scaling**: Switch between English and Simplified Chinese with 80%–150% UI scaling.
+
+---
+
+## Supported Spine Versions
+
+| Version Line | Official Runtime | Format Support |
+| --- | --- | --- |
+| `3.5`, `3.6` | `spine-c` | JSON / `.skel` / `.bytes` (including additive bone & mesh blending) |
+| `3.7`, `3.8`, `4.0`, `4.1` | `spine-cpp` | JSON / `.skel` / `.bytes` |
+| `4.2` | `spine-cpp` | JSON / `.skel` / `.bytes` (including physics constraints, wind & gravity) |
+| `4.3`, `5.0` (Beta) | `spine-cpp` | JSON / `.skel` / `.bytes` (including sliders, 5.0 blend modes & groups) |
+
+---
+
+## Requirements
+
+- **OS**: Windows 10 / 11 (x64)
+- **Host**: Adobe After Effects (Windows x64; developed and verified against AE 2027 with frozen-suite backwards compatibility)
+- **GPU (Optional)**: CUDA-capable NVIDIA GPU for hardware acceleration; automatically falls back to multi-threaded CPU rendering
+
+---
+
+## Installation & Quick Start
+
+### Installing the Plugin
+
+1. Download `SpineAE.aex` from [Releases](https://github.com/TelosmaYLX/SpineAE/releases) (or [build it from source](#building-from-source)).
+2. Close After Effects and copy `SpineAE.aex` into `<After Effects Install Dir>\Support Files\Plug-ins\`.
+3. Launch After Effects.
+
+### Getting Started in 3 Steps
+
+1. **Import a Skeleton**: Open a composition and choose **File → Import → Import Spine Animation**, or drag `.json`, `.skel`, or `.bytes` files directly from Explorer onto the SpineAE console.
+2. **Adjust Effect Controls**: Select the Spine master layer and press `F3` to replace files, switch animations, adjust transforms & physics, or enable viewport guides under **View**.
+3. **Open the Console Panel**: Click **Open Console** in Effect Controls or choose **Window → SpineAE** to arrange the 6-track timeline, bind controllers, bake nulls, combine skins, manage event markers/audio, split layers, or replace slot textures.
+
+> [!TIP]
+> Use the gear menu in the top-right corner of the console to switch between **English / 简体中文** (takes effect after restarting AE), adjust UI scaling (80%–150%), or inspect/collect Spine assets across the entire project.
+
+### Documentation Index
+
+Detailed workflows, shortcuts, and behavior specs live in the **[Full User Guide (docs/USER_GUIDE.en.md)](docs/USER_GUIDE.en.md)**:
+
+| Section | Topics Covered |
+| --- | --- |
+| [Viewport Guides & Picking](docs/USER_GUIDE.en.md#viewport-guides) | Bone, label, clipping, path & point gizmos, box select, overlap cycling |
+| [Console & Bone Controls](docs/USER_GUIDE.en.md#console) | Layer lock, world/local bone gizmos, null controllers, baking & keyframe reduction |
+| [Constraints & Mask Paths](docs/USER_GUIDE.en.md#constraints) | IK, slider, path & transform constraints, AE Mask-driven Spine paths |
+| [6-Track Timeline](docs/USER_GUIDE.en.md#6-track-timeline) | Floating timeline, snapping, cycle counts, clip speed/trim/fade/flip, blend modes |
+| [Draw-Order Splits & Textures](docs/USER_GUIDE.en.md#draw-order-layer-splitting) | Depth splits, fixed-slot extraction, Inherit/Free/Adaptive texture replacement |
+| [Physics, Color & Caching](docs/USER_GUIDE.en.md#physics-simulation--warmup) | Continuous physics, layer motion inertia, mipmaps, ICC/OCIO, frame cache reuse |
+| [Asset Updates & Collect Files](docs/USER_GUIDE.en.md#updating-assets-from-spine) | Conflict resolution, event markers & audio cues, AE native Collect Files |
+
+---
+
+## Render Nodes
+
+Render nodes also only require `SpineAE.aex` in `Support Files\Plug-ins\`. Run `aerender.exe` directly or pass paths via [tools/SpineRender.ps1](tools/SpineRender.ps1):
+
+```powershell
+.\tools\SpineRender.ps1 -Project 'C:\Projects\main.aep' -Renderer 'C:\Program Files\Adobe\Adobe After Effects\Support Files\aerender.exe' -comp Main
+```
+
+---
+
+## Building from Source
+
+This repository does not vendor proprietary SDKs or upstream Spine runtime sources. After forking or cloning, follow these steps to build and run the full test suite locally.
+
+### 1. Prerequisites
+
+- **Visual Studio 2022 or newer** (with *Desktop development with C++*, `x64` build tools, and the `vcpkg` component)
+- **CMake** (>= 3.23), **Ninja**, **Python 3**, **Git**
+- **Adobe After Effects SDK**: Download the Windows After Effects SDK from the [Adobe Developer Portal](https://developer.adobe.com/after-effects/) (the latest AE SDK is recommended for full feature support; older SDKs automatically compile with graceful fallbacks) and extract it under `docs/AfterEffectsSDK_<version>_win/`. CMake auto-detects `docs/AfterEffectsSDK_*/Examples` and the `AE_SDK` environment variable, or you can pass `-DAE_SDK="C:\path\to\AfterEffectsSDK"`.
+
+### 2. Fetch Official Spine Runtimes & Samples
+
+Run the fetch script to download the pinned Spine 3.5–5.0 official runtimes and Spineboy samples from [EsotericSoftware/spine-runtimes](https://github.com/EsotericSoftware/spine-runtimes) according to [tools/spine-snapshots.txt](tools/spine-snapshots.txt) (existing directories are never overwritten):
+
+```powershell
+python tools/fetch_spine.py
+```
+
+This populates the git-ignored read-only folders `SpineOfficialRuntime/<version>/` and `SpineSampleProject/<version>/spineboy__export/`.
+
+### 3. Prepare CUDA Build Headers (Optional)
+
+- Skip this step if **CUDA 12.8 Toolkit** is already installed.
+- Without a full local CUDA Toolkit, fetch the pinned build-time NVRTC compiler and headers:
+  ```powershell
+  python -m pip install --no-deps --require-hashes -r tools/cuda-requirements.txt --target build/cuda
+  ```
+- To build CPU-only, pass `-DSAE_CUDA=OFF` when configuring CMake.
+
+### 4. Build & Test
+
+Run from a **VS x64 Native Tools** terminal or PowerShell (the first build downloads and statically builds `libwebp`, `Little CMS`, and `OpenColorIO`):
+
+```powershell
+# Default build (auto-detects docs/AfterEffectsSDK_*/Examples or AE_SDK env var)
+.\build.cmd
+
+# Run all unit and integration tests
+ctest --test-dir build --output-on-failure
+```
+
+To use a custom AE SDK path or disable CUDA, configure once in a VS x64 Developer Command Prompt before building:
+
+```powershell
+cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DAE_SDK="C:\path\to\AfterEffectsSDK\Examples"
+cmake --build build --parallel
+ctest --test-dir build --output-on-failure
+```
+
+Build outputs:
+- `dist/SpineAE.aex` — Single-file AE plugin (all Spine runtimes and image/color libraries statically linked)
+- `dist/licenses/` — Automatically collected third-party license notices
+- `build/bin/spinecheck.exe` — Offline skeleton inspection & CPU rendering CLI tool
+
+---
+
+## Project Structure
+
+```text
+SpineAE/
+├── include/sae/          # Public cross-module headers & C runtime ABI contract
+├── src/
+│   ├── assets/           # Content-based skeleton/atlas probing, image decoding & hashing
+│   ├── time/             # Speed curve integration, multi-track timeline & event evaluation
+│   ├── runtime/          # Symbol-isolated static adapters for Spine 3.5–5.0
+│   ├── engine/           # Version routing, read-only asset cache, concurrent evaluation & geometry
+│   ├── render/           # Unified triangle rasterizer (multi-threaded CPU + CUDA backend)
+│   └── ae/
+│       ├── model/        # Parameter table, name-based bindings & panel state (no AE SDK)
+│       ├── shared/       # AE suite wrappers, text encoding & memory handle helpers
+│       ├── effect/       # SmartFX rendering, viewport Gizmos & picking, frame cache
+│       ├── project/      # Project writes, keyframes/undo groups, splitting, textures & audio
+│       ├── panel/        # Native Win32 dark-mode console, timeline & dialogs
+│       └── console/      # AEGP entry point, AEIO importer & command dispatch
+├── tests/                # Unit tests, module boundary check (architecture.py) & host QA driver
+├── tools/                # Dependency fetchers, build helpers, spinecheck CLI & render script
+├── third_party/          # nlohmann/json single-header library
+├── docs/                 # User guides (zh-CN / en)
+├── CMakeLists.txt        # Root build configuration
+└── build.cmd             # Windows convenience build script
+```
+
+---
+
+## Contributing
+
+Issues and Pull Requests are welcome!
+
+1. Fork this repository and create a branch for your change.
+2. Respect the module boundaries enforced by `tests/architecture.py` (executed automatically via `ctest`).
+3. Add regression tests for bug fixes or new features and verify `ctest --test-dir build --output-on-failure` passes.
+4. Do not commit proprietary/commercial game assets, local project paths, or machine-specific configurations.
+
+---
+
+## License
+
+- SpineAE source code is released under the [MIT License](LICENSE).
+- Official Spine Runtimes fetched and statically linked at build time are governed by Esoteric Software's [Spine Runtimes License](https://esotericsoftware.com/spine-runtimes-license) and [Spine Editor License (Section 2)](https://esotericsoftware.com/spine-editor-license). When using or redistributing compiled binaries containing the Spine Runtimes, include the generated `dist/licenses/` folder and ensure compliance with Spine Editor licensing requirements.

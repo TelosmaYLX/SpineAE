@@ -1,0 +1,133 @@
+#include "check.h"
+#include "sae/assets.h"
+#include <algorithm>
+#include <fstream>
+
+using namespace sae;
+static Header probe(const std::string& text) {
+    return identify(reinterpret_cast<const uint8_t*>(text.data()),text.size());
+}
+
+int wmain(int argc, wchar_t** argv) {
+    return runTest([&]{
+        const auto j = probe("\xef\xbb\xbf \n{\"skeleton\":{\"spine\":\"3.8-from-4.2.43\"}}");
+        CHECK(!j.binary && j.version==Version::v38 && j.tag=="3.8-from-4.2.43");
+        auto binary = probe(std::string(8,'\0') + "\x07" "4.2.43");
+        CHECK(binary.binary && binary.version==Version::v42);
+        CHECK(probe("\x01\x07" "3.8.99").version==Version::v38);
+        expectError([]{ probe("{\"skeleton\":{\"spine\":\"3.4.99\"}}"); }, "3.4");
+        expectError([]{ probe("\xff\xff\xff\xff\xff"); }, "版本");
+        expectError([]{ probe("{\"skeleton\":{\"spine\":\"4.20\"}}"); }, "版本");
+        {
+            auto dir=fs::temp_directory_path()/L"sae_test_assets_probe";
+            fs::create_directories(dir);
+            auto write=[&](const wchar_t* name,const std::string& text) {
+                auto p=dir/name;
+                std::ofstream(p,std::ios::binary) << text;
+                return p;
+            };
+            auto spineJson=write(L"rig.json",R"({"skeleton":{"spine":"3.8.99"},"bones":[{"name":"root"}]})");
+            auto plainJson=write(L"data.json",R"({"title":"demo","items":[1,2,3]})");
+            CHECK(!isSpineData(spineJson) && !isSpineData(plainJson));
+            auto broken=write(L"broken.json",R"({"skeleton":{"spine":"4.2.43"},"bones":[)");
+            expectError([&]{loadAsset(broken);},"无法读取骨架文件，请检查文件是否损坏\nJSON 错误码 101");
+            write(L"broken.json",R"({"skeleton":{"spine":"4.2.43"},"animations":{"idle":[1,]}})");
+            expectError([&]{loadAsset(broken);},"无法读取骨架文件，请检查文件是否损坏\nJSON 错误码 101");
+            auto reordered=write(L"reordered.json",
+                R"({"skeleton":{"spine":"4.2.43"},"animations":{"idle":{"bones":{"root":{"rotate":[{"time":1}]}}}},"bones":[{"name":"root"}]})");
+            CHECK(!loadAsset(reordered).bytes.empty());
+            fs::remove(reordered);
+            fs::remove(broken);
+            expectError([&]{loadAsset(broken);},"找不到骨架文件");
+            // Multi-image batch decode must match individual decode pixel-for-pixel.
+            std::vector<uint8_t> red(16,0),blue(16,0);
+            for (int i=0;i<4;++i) { red[4*i]=255; red[4*i+3]=255; blue[4*i+2]=255; blue[4*i+3]=255; }
+            auto images=dir/L"images";
+            fs::create_directories(images);
+            writePng(images/L"a.png",2,2,red.data());
+            writePng(images/L"b.png",2,2,blue.data());
+            auto noisy=dir/L"noise.png";
+            std::vector<uint8_t> samples(64*4,32);
+            for (int i=1;i<=8;++i) {
+                samples[4*(i-1)]=255;
+                writePng(noisy,64,1,samples.data());
+                CHECK(decode(noisy,{}).pma==(i<8));
+                CHECK(!decode(noisy,false).pma);
+            }
+            writePng(noisy,1,1,samples.data());
+            CHECK(!decode(noisy,{}).pma);
+            auto looseRig=write(L"multi.json",
+                R"({"skeleton":{"spine":"3.8.99","images":"./images/"},"bones":[{"name":"root"}],)"
+                R"("slots":[{"name":"a","bone":"root","attachment":"a"},{"name":"b","bone":"root","attachment":"b"}],)"
+                R"("skins":[{"name":"default","attachments":{"a":{"a":{"width":2,"height":2}},"b":{"b":{"width":2,"height":2}}}}]})");
+            auto loaded=loadAsset(looseRig);
+            CHECK(loaded.textures.size()==2 && loaded.missing.empty());
+            auto refA=decode(images/L"a.png",false),refB=decode(images/L"b.png",false);
+            CHECK(loaded.textures[0].baseBytes()==refA.rgba.size() &&
+                  std::equal(refA.rgba.begin(),refA.rgba.end(),loaded.textures[0].rgba.begin()));
+            CHECK(loaded.textures[1].baseBytes()==refB.rgba.size() &&
+                  std::equal(refB.rgba.begin(),refB.rgba.end(),loaded.textures[1].rgba.begin()));
+            // A large atlas may also contain relinked and missing sheets.
+            // Batched file stats must produce the same revision after edits.
+            for (int i=0;i<14;++i) {
+                auto file=images/(std::to_wstring(i)+L".png");
+                if (i) writePng(file,2,2,red.data());
+                loaded.textures.push_back({file});
+            }
+            loaded.textures.push_back({plainJson});
+            auto revision=[&] {
+                uint64_t expected=fs::hash_value(loaded.path)^fileStamp(loaded.path);
+                for (auto& tex:loaded.textures)
+                    expected=expected*1099511628211ull ^ fs::hash_value(tex.path) ^ fileStamp(tex.path);
+                CHECK(expected==loaded.fileRevision());
+                return expected;
+            };
+            auto before=revision();
+            writePng(images/L"0.png",2,2,blue.data());
+            auto restored=revision();
+            CHECK(before!=restored);
+            std::ofstream(images/L"9.png",std::ios::app|std::ios::binary)<<"changed";
+            CHECK(revision()!=restored);
+            // Synthetic packaging checks: $0 suffix atlas pairing, single-skeleton folder with PMA,
+            // missing texture reporting, and rejecting raw .spine editor project files.
+            auto stemDir=dir/L"stem_pair";
+            fs::create_directories(stemDir);
+            writePng(stemDir/L"unit.png",2,2,red.data());
+            std::ofstream(stemDir/L"unit.atlas",std::ios::binary)
+                << "\nunit.png\nsize: 2,2\nfilter: Linear,Linear\npma: true\n"
+                   "tile\n  bounds: 0,0,2,2\n";
+            std::ofstream(stemDir/L"unit$0.json",std::ios::binary)
+                << R"({"skeleton":{"spine":"4.2.43"},"bones":[{"name":"root"}],)"
+                   R"("slots":[{"name":"s","bone":"root","attachment":"tile"}],)"
+                   R"("skins":[{"name":"default","attachments":{"s":{"tile":{"width":2,"height":2}}}}]})";
+            auto packed=loadAsset(stemDir/L"unit$0.json");
+            CHECK(packed.atlas.filename()==L"unit.atlas" && packed.textures.at(0).pma);
+            auto fromDir=loadAsset(stemDir);
+            CHECK(fromDir.header.version==Version::v42 && fromDir.textures.at(0).pma);
+            auto badDir=dir/L"missing_tex";
+            fs::create_directories(badDir);
+            std::ofstream(badDir/L"missing.json",std::ios::binary)
+                << R"({"skeleton":{"spine":"3.8.99","images":"./images/"},"bones":[{"name":"root"}],)"
+                   R"("slots":[{"name":"s","bone":"root","attachment":"absent"}],)"
+                   R"("skins":[{"name":"default","attachments":{"s":{"absent":{"width":2,"height":2}}}}]})";
+            CHECK(!loadAsset(badDir/L"missing.json").missing.empty());
+            auto editorFile=write(L"project.spine","editor-project");
+            expectError([&]{ loadAsset(editorFile); }, "导出");
+            fs::remove_all(dir);
+        }
+        if (argc < 2) return;
+        auto root = fs::path(argv[1]);
+        auto boy38 = root/L"3.8/spineboy__export";
+        auto a = loadAsset(boy38/L"spineboy-pro.skel");
+        auto b = loadAsset(boy38/L"spineboy-pro.json");
+        CHECK(a.header.binary && !b.header.binary);
+        CHECK(isSpineData(a.path) && isSpineData(a.atlas) && !isSpineData(b.path));
+        CHECK(a.atlas==boy38/L"spineboy.atlas" && b.atlas==a.atlas);
+        CHECK(a.textures.size()==1 && !a.textures[0].pma);
+        CHECK(a.textures[0].rgba==b.textures[0].rgba);
+        CHECK(discover(boy38).size()>=2);
+        auto boy42 = loadAsset(root/L"4.2/spineboy__export/spineboy-pro.json");
+        CHECK(boy42.header.version==Version::v42 && boy42.missing.empty() && boy42.textures.size()==1);
+        expectError([&]{ loadAsset(boy38); }, "多个骨架");
+    });
+}

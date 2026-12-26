@@ -1,0 +1,199 @@
+#include "sae/language.h"
+#include "internal.h"
+#include <algorithm>
+#include <cctype>
+#include <fstream>
+#include <stdexcept>
+#include <string_view>
+#include <windows.h>
+
+namespace sae::assets {
+std::string trim(std::string_view v) {
+    auto begin = v.find_first_not_of(" \t\r\n");
+    if (begin == v.npos) return {};
+    return std::string(v.substr(begin, v.find_last_not_of(" \t\r\n") - begin + 1));
+}
+
+std::string lower(std::string s) {
+    for (char& c : s) if (c >= 'A' && c <= 'Z') c += 'a' - 'A';
+    return s;
+}
+
+std::vector<uint8_t> read(const fs::path& path, size_t limit) {
+    std::ifstream stream(path, std::ios::binary | std::ios::ate);
+    if (!stream) throw std::runtime_error(sae::tr("无法读取 ","Cannot read ") + path.filename().u8string());
+    auto length = static_cast<size_t>(stream.tellg());
+    if (limit) length = std::min(length, limit);
+    if (length > INT32_MAX) throw std::runtime_error(sae::tr("骨架文件过大","Skeleton file too large"));
+    std::vector<uint8_t> bytes(length);
+    if (length && !stream.seekg(0).read(reinterpret_cast<char*>(bytes.data()), length))
+        throw std::runtime_error(sae::tr("文件读取不完整","Incomplete file read"));
+    return bytes;
+}
+
+static bool versionLike(std::string_view tag) {
+    return tag.size() >= 3 && isdigit(static_cast<unsigned char>(tag[0])) && tag[1] == '.' &&
+           isdigit(static_cast<unsigned char>(tag[2])) &&
+           (tag.size() == 3 || tag[3] == '.' || tag[3] == '-') &&
+           tag.find_first_not_of("0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz.-_") == tag.npos;
+}
+
+static std::string_view binaryString(std::string_view bytes, size_t& pos) {
+    uint32_t length = 0;
+    for (int shift = 0; pos < bytes.size() && shift <= 28; shift += 7) {
+        uint8_t byte = bytes[pos++];
+        length |= uint32_t(byte & 127) << shift;
+        if (byte & 128) continue;
+        if (!length) return {};
+        if (--length > bytes.size() - pos) break;
+        pos += length;
+        return bytes.substr(pos - length, length);
+    }
+    pos = bytes.size();
+    return {};
+}
+
+static Header parse(std::string_view bytes) {
+    if (bytes.substr(0,3) == "\xef\xbb\xbf") bytes.remove_prefix(3);
+    const auto start = bytes.find_first_not_of(" \t\n\r");
+    bool binary = start == bytes.npos || bytes[start] != '{';
+    std::string_view tag;
+    if (binary) {
+        // 4.2 stores an eight-byte hash, 3.8 stores a variable-length string.
+        size_t pos = 8;
+        tag = binaryString(bytes, pos);
+        if (!versionLike(tag)) {
+            pos = 0;
+            binaryString(bytes, pos);
+            tag = binaryString(bytes, pos);
+        }
+    } else {
+        auto s = bytes.find("\"skeleton\"", start);
+        auto e = bytes.find('}', s);
+        auto k = bytes.find("\"spine\"", s);
+        if (k < e) {
+            auto colon = bytes.find(':', k + 7);
+            auto quote = bytes.find('"', colon);
+            if (quote < e) tag = bytes.substr(quote + 1, bytes.find('"', quote + 1) - quote - 1);
+        }
+    }
+    if (!versionLike(tag)) throw std::runtime_error(sae::tr("未找到 Spine 骨架版本","Spine skeleton version not found"));
+    Header header{Version{},std::string(tag),binary};
+    auto line = header.line();
+#define SAE_LINE(id, name) if (line == name) return {Version::v##id,header.tag,binary};
+#include "sae/versions.inc"
+#undef SAE_LINE
+    throw std::runtime_error(sae::tr("不支持 Spine ","Unsupported Spine version ") + std::string(tag));
+}
+}
+
+namespace sae {
+Header identify(const uint8_t* bytes, size_t size) {
+    if (!bytes || size == 0) throw std::runtime_error(sae::tr("骨架为空","Empty skeleton"));
+    return assets::parse({reinterpret_cast<const char*>(bytes), size});
+}
+
+std::vector<fs::path> discover(const fs::path& folder) {
+    std::vector<fs::path> files;
+    for (const auto& f : fs::directory_iterator(folder)) {
+        if (!f.is_regular_file()) continue;
+        auto head = assets::read(f.path(), 8192);
+        try {
+            identify(head.data(), head.size());
+            files.push_back(f.path());
+        } catch (const std::runtime_error&) { /* unrelated file */ }
+    }
+    std::sort(files.begin(), files.end());
+    return files;
+}
+
+template<class Info>
+static uint64_t stampOf(const Info& data) {
+    auto time=data.ftLastWriteTime;
+    uint64_t stamp=(uint64_t(time.dwHighDateTime)<<32)|time.dwLowDateTime;
+    uint64_t size=(uint64_t(data.nFileSizeHigh)<<32)|data.nFileSizeLow;
+    return stamp^(size*1099511628211ull);
+}
+uint64_t fileStamp(const fs::path& file) {
+    // A frame validates every sheet in the atlas. Fetch size and mtime in
+    // one query per file, following symlinks via filesystem as before.
+    WIN32_FILE_ATTRIBUTE_DATA data{};
+    if (GetFileAttributesExW(file.c_str(),GetFileExInfoStandard,&data) &&
+        !(data.dwFileAttributes&(FILE_ATTRIBUTE_REPARSE_POINT|FILE_ATTRIBUTE_DIRECTORY)))
+        return stampOf(data);
+    std::error_code ec;
+    auto t = fs::last_write_time(file, ec);
+    if (ec) return 0;
+    auto size = fs::file_size(file, ec);
+    return uint64_t(t.time_since_epoch().count()) ^ (ec ? 0 : size * 1099511628211ull);
+}
+
+uint64_t Asset::fileRevision() const {
+    // AE requests each layer several times per frame. Batch the usual case
+    // of many sheets in one folder, without caching timestamps across frames.
+    std::map<fs::path,uint64_t> sheets;
+    if (textures.size()>=12 && !textures.front().path.empty()) {
+        auto folder=textures.front().path.parent_path();
+        WIN32_FIND_DATAW info{};
+        auto handle=FindFirstFileExW((folder/L"*").c_str(),FindExInfoBasic,&info,FindExSearchNameMatch,nullptr,0);
+        if (handle!=INVALID_HANDLE_VALUE) {
+            struct Close { HANDLE h; ~Close(){ FindClose(h); } } close{handle};
+            size_t left=textures.size()*2;
+            do {
+                if (!(info.dwFileAttributes&(FILE_ATTRIBUTE_DIRECTORY|FILE_ATTRIBUTE_REPARSE_POINT)))
+                    sheets.emplace(folder/info.cFileName,stampOf(info));
+            } while (--left && FindNextFileW(handle,&info));
+        }
+    }
+    uint64_t result=0;
+    auto mix=[&](const fs::path& file) {
+        auto it=sheets.find(file);
+        auto stamp=it==sheets.end()?fileStamp(file):it->second;
+        result=result*1099511628211ull ^ fs::hash_value(file) ^ stamp;
+    };
+    mix(path);
+    if (!atlas.empty()) mix(atlas);
+    for (auto& tex:textures) mix(tex.path);
+    return result;
+}
+
+size_t Asset::memory(bool includeRegions) const {
+    size_t size = bytes.capacity();
+    for (const auto& tex : textures) size += tex.rgba.capacity()+tex.icc.capacity()+assets::streamBytes(tex,includeRegions);
+    return size + regions.size() * sizeof(Region);
+}
+
+Asset loadAsset(const fs::path& file,const AssetLinks& links) {
+    Asset asset;
+    asset.path = fs::absolute(file).lexically_normal();
+    auto status=fs::status(asset.path);
+    if (!fs::exists(status)) throw std::runtime_error(sae::tr("找不到骨架文件","Skeleton file not found"));
+    if (fs::is_directory(status)) {
+        auto files = discover(asset.path);
+        if (files.empty()) throw std::runtime_error(sae::tr("目录中没有可用的 Spine 骨架","No supported Spine skeleton in folder"));
+        if (files.size() > 1) throw std::runtime_error(sae::tr("目录中有多个骨架，请选定文件","Multiple skeletons in folder. Select a file"));
+        asset.path = files.front();
+    }
+    auto& bytes = asset.bytes;
+    bytes = assets::read(asset.path);
+    try { asset.header = identify(bytes.data(), bytes.size()); }
+    catch (...) {
+        if (assets::lower(asset.path.extension().u8string()) == ".spine")
+            throw std::runtime_error(sae::tr("请从 Spine 导出 JSON 或二进制骨架","Export a JSON or binary skeleton from Spine"));
+        throw;
+    }
+    assets::Dependencies deps;
+    if (!asset.header.binary) {
+        if (bytes[0] == 0xef) bytes.erase(bytes.begin(), bytes.begin() + 3);
+        deps = assets::inspectJson(bytes);
+    }
+    bytes.push_back(0);
+    auto atlas = !links.atlas.empty()?assets::parseAtlas(links.atlas):
+        links.images.empty()?assets::chooseAtlas(asset.path,deps):assets::Atlas{};
+    asset.atlas = atlas.path;
+    assets::loadTextures(asset, std::move(atlas), deps,links);
+    buildMipmaps(asset);
+    asset.revision=asset.fileRevision();
+    return asset;
+}
+}
