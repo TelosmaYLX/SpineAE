@@ -59,8 +59,10 @@
 ### Installing the Plugin
 
 1. Download `SpineAE.aex` from [Releases](https://github.com/TelosmaYLX/SpineAE/releases) (or [build it from source](#building-from-source)).
-2. Close After Effects and copy `SpineAE.aex` into `<After Effects Install Dir>\Support Files\Plug-ins\`.
-3. Launch After Effects.
+2. Place the supplied `Install.cmd` next to `SpineAE.aex` and double-click the script. Enter the number or year of the desired AE version. If it is missing from the list, enter the AE installation folder. Press Enter on an empty line to cancel.
+3. Launch AE. If it is already running, save your project and restart AE.
+
+From the installer folder, run `.\Install.cmd -List` to list versions or `.\Install.cmd 2026` to install only into AE 2026. If several installations share a year, select one by number or specify its full path. For manual installation, copy `SpineAE.aex` to the target version’s `Support Files\Plug-ins\` folder.
 
 ### Getting Started in 3 Steps
 
@@ -148,6 +150,7 @@ ctest --test-dir build --output-on-failure
 
 Build outputs:
 - `dist/SpineAE.aex` — Single-file AE plugin (all Spine runtimes and image/color libraries statically linked)
+- `dist/Install.cmd` — Windows installer with automatic AE version detection
 - `dist/licenses/` — Automatically collected third-party license notices
 - `build/bin/spinecheck.exe` — Offline skeleton inspection & CPU rendering CLI tool
 

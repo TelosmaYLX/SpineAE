@@ -59,8 +59,10 @@
 ### 安装插件
 
 1. 从 [Releases](https://github.com/TelosmaYLX/SpineAE/releases) 下载（或按[下方步骤](#从源码构建)自行编译）`SpineAE.aex`。
-2. 关闭 After Effects，将 `SpineAE.aex` 复制到 AE 安装目录下的 `Support Files\Plug-ins\`。
-3. 启动 After Effects。
+2. 将配套的 `Install.cmd` 与 `SpineAE.aex` 放在同一目录，双击脚本，输入目标 AE 的序号或年份。列表中没有目标版本时，输入 AE 安装目录。直接按回车退出。
+3. 安装完成后启动 AE。如果 AE 已打开，请先保存工程再重启。
+
+在脚本所在目录运行 `.\Install.cmd -List` 只查看版本，运行 `.\Install.cmd 2026` 只安装到 AE 2026。同一年份有多个安装目录时，请按序号选择或指定完整路径。手动安装时，将 `SpineAE.aex` 复制到目标 AE 的 `Support Files\Plug-ins\`。
 
 ### 三步上手
 
@@ -148,6 +150,7 @@ ctest --test-dir build --output-on-failure
 
 构建产物位于：
 - `dist/SpineAE.aex` — 单文件 AE 插件（所有 Spine 运行库与图像/色彩库均静态链接）
+- `dist/Install.cmd` — 自动检测 AE 版本的 Windows 安装脚本
 - `dist/licenses/` — 自动收集的第三方开源与运行时许可文件
 - `build/bin/spinecheck.exe` — 离线骨架检查与 CPU 渲染命令行工具
 
