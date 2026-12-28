@@ -243,6 +243,76 @@ void unorderedAccess(Context& ctx,cl_device_id device) {
     CHECK(ctx.blocks.empty());
 }
 
+void recovery(Context& ctx,cl_device_id device) {
+    // Report failures on completed commands without exhausting the real GPU.
+    static const cl::Api driver;
+    static bool failedEvent,failCopy;
+    cl::Api api;
+    api.GetEventInfo=[](auto event,auto field,auto bytes,auto value,auto size) {
+        auto status=driver.GetEventInfo(event,field,bytes,value,size);
+        if (failedEvent && status==CL_SUCCESS && field==CL_EVENT_COMMAND_EXECUTION_STATUS)
+            *static_cast<cl_int*>(value)=CL_OUT_OF_RESOURCES;
+        return status;
+    };
+    api.WaitForEvents=[](auto... args) {
+        auto status=driver.WaitForEvents(args...);
+        if ((!failedEvent && !failCopy) || status!=CL_SUCCESS) return status;
+        failedEvent=failCopy=false;
+        return CL_EXEC_STATUS_ERROR_FOR_EVENTS_IN_WAIT_LIST;
+    };
+    api.Flush=[](auto q) {
+        if (!failCopy) return driver.Flush(q);
+        failCopy=false;
+        return CL_OUT_OF_RESOURCES;
+    };
+    auto renderer=cl::makeRenderer(std::move(api),ctx.ctx,device,16);
+    Plan plan(1,1);
+    plan.bin();
+    FrameKey key{{1},0,0,1,1};
+    auto dst=ctx.allocate(16);
+    auto render=[&] { renderer->render(ctx,plan,{},dst,16,ctx.queue,&key); };
+    auto restore=[&] { return renderer->restore(key,dst,16,ctx.queue); };
+    render();
+    failCopy=true; // Flush on an in-order queue, event wait otherwise.
+    CHECK(!restore() && !failCopy);
+    CHECK(!restore());
+    render();
+    CHECK(restore() && renderer->metrics().frameBytes==16);
+    SAE_CL_CHECK(ctx.api.Finish(ctx.queue));
+    failedEvent=true;
+    CHECK(!restore() && !failedEvent);
+    render();
+    CHECK(restore() && renderer->metrics().frameBytes==16);
+
+    // Detect the failed kernel on lane reuse or at the out-of-order wait.
+    SaColor pixel{1,1,1,1};
+    ctx.upload(dst,&pixel,16);
+    failedEvent=true;
+    render();
+    ctx.download(&pixel,dst,16);
+    CHECK(!failedEvent && pixel.a==0 && ctx.blocks.size()==1);
+    CHECK(!restore() && renderer->metrics().scratchBytes==0);
+    render();
+    CHECK(restore());
+    renderer->purge(ctx);
+
+    // An oversized atlas is retired during this draw. Its wait must also
+    // report kernel failure before returning the output to the host.
+    auto source=std::make_shared<Source>(mipFixture());
+    auto player=source->checkout();
+    Plan filled(1,1);
+    filled.add(player.sample(Timeline(source->rig(),{}),0),{1,0,0,-1,.5f,.5f});
+    filled.bin();
+    failedEvent=true;
+    renderer->render(ctx,filled,source->asset(),dst,16,ctx.queue);
+    ctx.download(&pixel,dst,16);
+    CHECK(!failedEvent);
+    CHECK(ctx.blocks.size()==1);
+    CHECK(pixel.a>0);
+    ctx.release(dst);
+    CHECK(ctx.blocks.empty());
+}
+
 void exercise(const TestApi& api,cl_device_id device,const fs::path& root,bool bench) {
     char name[512]{};
     SAE_CL_CHECK(api.GetDeviceInfo(device,CL_DEVICE_NAME,sizeof(name),name,nullptr));
@@ -255,6 +325,7 @@ void exercise(const TestApi& api,cl_device_id device,const fs::path& root,bool b
     blends(ctx,*renderer);
     cachedFrame(ctx,device);
     concurrent(ctx,device);
+    recovery(ctx,device);
     cl_command_queue_properties flags=0;
     SAE_CL_CHECK(api.GetDeviceInfo(device,CL_DEVICE_QUEUE_PROPERTIES,sizeof(flags),&flags,nullptr));
     if (flags&CL_QUEUE_OUT_OF_ORDER_EXEC_MODE_ENABLE) {
@@ -263,6 +334,7 @@ void exercise(const TestApi& api,cl_device_id device,const fs::path& root,bool b
         SAE_CL_CHECK(status);
         std::swap(ctx.queue,queue);
         unorderedAccess(ctx,device);
+        recovery(ctx,device);
         std::swap(ctx.queue,queue);
         SAE_CL_CHECK(api.ReleaseCommandQueue(queue));
     }

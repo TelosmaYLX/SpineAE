@@ -52,6 +52,11 @@ class OpenCL final : public Renderer {
     void barrier(cl_command_queue q) const {
         SAE_CL_CHECK(api.EnqueueBarrierWithWaitList(q,0,nullptr,nullptr));
     }
+    cl_int executionStatus(cl_event event) const {
+        cl_int state;
+        SAE_CL_CHECK(api.GetEventInfo(event,CL_EVENT_COMMAND_EXECUTION_STATUS,sizeof(state),&state,nullptr));
+        return state;
+    }
     cl_int wait(cl_event& event) noexcept {
         if (!event) return CL_SUCCESS;
         auto status=api.WaitForEvents(1,&event);
@@ -64,9 +69,7 @@ class OpenCL final : public Renderer {
     Lane& acquire() {
         for (auto& lane:lanes) {
             if (!lane.done) return lane;
-            cl_int state;
-            SAE_CL_CHECK(api.GetEventInfo(lane.done,CL_EVENT_COMMAND_EXECUTION_STATUS,sizeof(state),&state,nullptr));
-            if (state<=CL_COMPLETE) {
+            if (executionStatus(lane.done)<=CL_COMPLETE) {
                 SAE_CL_CHECK(wait(lane.done));
                 return lane;
             }
@@ -153,13 +156,14 @@ class OpenCL final : public Renderer {
         // The last event also guards returning the allocation to AE.
         cl_event next=nullptr;
         auto& used=image.used;
+        if (used && executionStatus(used)<CL_COMPLETE) SAE_CL_CHECK(wait(used));
         bool outOfOrder=unordered(q);
         if (outOfOrder) barrier(q);
         SAE_CL_CHECK(api.EnqueueCopyBufferRect(q,buffer(src),buffer(dst),origin,origin,region,from,0,to,0,
                                                used?1:0,used?&used:nullptr,&next));
         if (used) api.ReleaseEvent(used);
         used=next;
-        SAE_CL_CHECK(outOfOrder?api.Finish(q):api.Flush(q));
+        SAE_CL_CHECK(outOfOrder?api.WaitForEvents(1,&used):api.Flush(q));
     }
     void remember(Memory& mem,cl_command_queue q,const FrameKey& key,void* dst,int stride) {
         int pitch=key.width*16;
@@ -249,11 +253,12 @@ class OpenCL final : public Renderer {
             SAE_CL_CHECK(api.EnqueueNDRangeKernel(q,kernel,2,nullptr,global,nullptr,0,nullptr,&done));
             lane.done=done;
         } catch (...) { api.Finish(q);throw; }
-        if (outOfOrder || scratch.size>(64ull<<20)) {
+        bool retireAtlas=stats.textureBytes>budget;
+        if (outOfOrder || retireAtlas || scratch.size>(64ull<<20)) {
             SAE_CL_CHECK(wait(lane.done));
             if (scratch.size>(64ull<<20)) scratch.reset(mem);
         }
-        if (stats.textureBytes>budget) dropAtlas(mem);
+        if (retireAtlas) dropAtlas(mem);
     }
     static size_t worldBytes(const PageView& page) {
         size_t row=size_t(page.width)*16;
@@ -295,9 +300,15 @@ public:
     bool restore(const FrameKey& key,void* dst,int stride,void* queue) override {
         if (!queue || !dst || stride<key.width*16) return false;
         std::lock_guard lock(mutex);
-        for (auto i=images.begin();i!=images.end();++i) if (i->key==key) {
+        for (auto i=images.begin();i!=images.end();++i) if (i->used && i->key==key) {
             try { copy(static_cast<cl_command_queue>(queue),*i,i->pixels.data,key.width*16,dst,stride); }
-            catch (const cl::Error&) { return false; }
+            catch (const cl::Error&) {
+                // Even a failed flush can leave a copy targeting dst in flight.
+                // A null event at the tail retires the entry until we have Memory.
+                wait(i->used);
+                images.splice(images.end(),images,i);
+                return false;
+            }
             images.splice(images.begin(),images,i);
             ++stats.hits;
             return true;
@@ -311,6 +322,7 @@ public:
         auto q=static_cast<cl_command_queue>(queue);
         Bindings bindings(plan,asset.textures,external.size());
         std::unique_lock lock(mutex);
+        while (!images.empty() && !images.back().used) dropImage(mem);
         try {
             draw(mem,q,plan,asset,dst,stride,external,bindings);
             if (key) remember(mem,q,*key,dst,stride);
@@ -318,7 +330,7 @@ public:
         } catch (const DeviceFull&) {
         } catch (const cl::Error& error) {
             if (error.code!=CL_MEM_OBJECT_ALLOCATION_FAILURE && error.code!=CL_OUT_OF_RESOURCES &&
-                error.code!=CL_OUT_OF_HOST_MEMORY) throw;
+                error.code!=CL_OUT_OF_HOST_MEMORY && error.code!=CL_EXEC_STATUS_ERROR_FOR_EVENTS_IN_WAIT_LIST) throw;
         }
         auto status=api.Finish(q);
         clear(mem);
