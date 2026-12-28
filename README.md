@@ -58,11 +58,13 @@
 
 ### 安装插件
 
-1. 从 [Releases](https://github.com/TelosmaYLX/SpineAE/releases) 下载（或按[下方步骤](#从源码构建)自行编译）`SpineAE.aex`。
-2. 将配套的 `Install.cmd` 与 `SpineAE.aex` 放在同一目录，双击脚本，输入目标 AE 的序号或年份。列表中没有目标版本时，输入 AE 安装目录。直接按回车退出。
-3. 安装完成后启动 AE。如果 AE 已打开，请先保存工程再重启。
+从 [Releases](https://github.com/TelosmaYLX/SpineAE/releases) 下载插件，或[自行构建](#从源码构建) `SpineAE.aex`。如果下载的是 `SpineAE-Setup.exe`，双击运行，按 Windows 提示确认管理员授权或输入管理员凭据。勾选目标 AE 版本，或点列表右上方的「全选」，再点可取消全选。核对路径后点「安装」。所有勾选目录下的同名插件都会被覆盖，即使文件内容相同。
 
-在脚本所在目录运行 `.\Install.cmd -List` 只查看版本，运行 `.\Install.cmd 2026` 只安装到 AE 2026。同一年份有多个安装目录时，请按序号选择或指定完整路径。手动安装时，将 `SpineAE.aex` 复制到目标 AE 的 `Support Files\Plug-ins\`。
+找不到目标版本时，点左下角的「选择 AE 路径」，选中对应的 `AfterFX.exe`。该版本会自动勾选，已有选择会保留。
+
+看到「安装成功」后，点「打开安装目录」可打开各个已选版本的 `Support Files\Plug-ins` 文件夹，也可直接点「关闭」。如果 AE 已打开，请保存工程并重启 AE。
+
+如需脚本安装，将 `Install.cmd` 与 `SpineAE.aex` 放在同一目录。运行 `.\Install.cmd -List` 查看版本，运行 `.\Install.cmd 2026` 安装到 AE 2026。同一年份有多个安装目录时，请按序号选择或指定完整路径。也可手动将 `SpineAE.aex` 复制到目标 AE 的 `Support Files\Plug-ins\`。
 
 ### 三步上手
 
@@ -149,7 +151,8 @@ cmake --build build --parallel
 ctest --test-dir build --output-on-failure
 ```
 
-构建产物位于：
+仓库提供以下构建产物。独立 EXE 安装程序的源码不包含在仓库中。
+
 - `dist/SpineAE.aex` — 单文件 AE 插件（所有 Spine 运行库与图像/色彩库均静态链接）
 - `dist/Install.cmd` — 自动检测 AE 版本的 Windows 安装脚本
 - `dist/licenses/` — 自动收集的第三方开源与运行时许可文件

@@ -11,7 +11,8 @@ exit /b %rc%
 #>
 
 $ErrorActionPreference = 'Stop'
-$source = Join-Path ([IO.Path]::GetDirectoryName($env:SPINEAE_SETUP)) 'SpineAE.aex'
+$base = [IO.Path]::GetDirectoryName($env:SPINEAE_SETUP)
+$source = Join-Path $base 'SpineAE.aex'
 
 function Get-AEFolder([string]$path) {
     $path = $path.Trim().Trim('"')
@@ -54,7 +55,7 @@ function Select-AEFolder {
         $app = $apps[$i]
         $status = if ([IO.File]::Exists("$($app.Folder)\Plug-ins\SpineAE.aex")) { '已安装' } else { '未安装' }
         Write-Host "  [$($i+1)] $($app.Name)  $($app.Version)  $status"
-        Write-Host "      $($app.Folder)"
+        Write-Host "      $($app.Folder)\Plug-ins"
     }
     if ($env:SPINEAE_TARGET -eq '-List') { return }
     if (!$env:SPINEAE_TARGET) { Write-Host '选择后将替换该版本的同名插件。' }
@@ -94,6 +95,7 @@ function Install-SpineAE($folder, $destination, $hash) {
         Remove-Item -ErrorAction SilentlyContinue
     try {
         [IO.File]::Copy($source, $new)
+        if ((Get-PluginHash $new) -ne $hash) { throw '安装文件校验失败。' }
         [void][IO.Directory]::CreateDirectory("$folder\Plug-ins")
         if ([IO.File]::Exists($destination)) { [IO.File]::Move($destination, $old) }
         try {
@@ -119,19 +121,34 @@ try {
     }
     $destination = "$folder\Plug-ins\SpineAE.aex"
     $hash = Get-PluginHash $source
-    if ((Get-PluginHash $destination) -eq $hash) {
-        Write-Host "已安装相同文件，无需更新。$destination" -ForegroundColor Green
-        exit 0
-    }
     Write-Host "正在安装到 $destination"
     try {
-        Install-SpineAE $folder $destination $hash
+        $owner = $false
+        $guard = [Threading.Mutex]::new($false, 'Local\SpineAE.Install', [ref]$owner)
+        try {
+            if (!$owner) { throw '安装程序正在运行。' }
+            Install-SpineAE $folder $destination $hash
+        } finally { $guard.Dispose() }
     } catch [UnauthorizedAccessException] {
         $user = [Security.Principal.WindowsPrincipal]::new([Security.Principal.WindowsIdentity]::GetCurrent())
         if ($user.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) { throw }
         Write-Host '写入该目录需要管理员权限，请在系统提示中确认。'
-        $child = Start-Process -FilePath $env:SPINEAE_SETUP -ArgumentList ('"{0}"' -f $folder) -Verb RunAs -WindowStyle Hidden -Wait -PassThru
-        if ($child.ExitCode -ne 0 -or (Get-PluginHash $destination) -ne $hash) { throw '管理员安装失败，请检查目录权限。' }
+        $request = [Diagnostics.ProcessStartInfo]::new($env:SPINEAE_SETUP, ('"{0}"' -f $folder))
+        $request.UseShellExecute = $true
+        $request.Verb = 'runas'
+        $request.WorkingDirectory = $base
+        $request.WindowStyle = 'Hidden'
+        try { $child = [Diagnostics.Process]::Start($request) }
+        catch {
+            $cause = $_.Exception.GetBaseException()
+            if ($cause -isnot [ComponentModel.Win32Exception] -or $cause.NativeErrorCode -ne 1223) { throw }
+            Write-Host '已取消管理员授权，安装未完成。' -ForegroundColor Yellow
+            exit 1223
+        }
+        try {
+            $child.WaitForExit()
+            if ($child.ExitCode -ne 0 -or (Get-PluginHash $destination) -ne $hash) { throw '管理员安装失败，请检查目录权限。' }
+        } finally { $child.Dispose() }
     }
     Write-Host '安装成功，文件校验通过。' -ForegroundColor Green
     Write-Host '如果 AE 正在运行，请保存工程并重启 AE。'

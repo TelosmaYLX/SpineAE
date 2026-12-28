@@ -58,11 +58,13 @@
 
 ### Installing the Plugin
 
-1. Download `SpineAE.aex` from [Releases](https://github.com/TelosmaYLX/SpineAE/releases) (or [build it from source](#building-from-source)).
-2. Place the supplied `Install.cmd` next to `SpineAE.aex` and double-click the script. Enter the number or year of the desired AE version. If it is missing from the list, enter the AE installation folder. Press Enter on an empty line to cancel.
-3. Launch AE. If it is already running, save your project and restart AE.
+Download the plug-in from [Releases](https://github.com/TelosmaYLX/SpineAE/releases) or [build `SpineAE.aex` from source](#building-from-source). If you downloaded `SpineAE-Setup.exe`, double-click it. If Windows requests administrator access, approve the prompt or enter administrator credentials. Check the AE versions you want, or click **Select all** above the list. Click **Deselect all** to clear the selection. Verify the paths and click **Install**. The installer overwrites the plug-in in every selected folder, even if the file is identical.
 
-From the installer folder, run `.\Install.cmd -List` to list versions or `.\Install.cmd 2026` to install only into AE 2026. If several installations share a year, select one by number or specify its full path. For manual installation, copy `SpineAE.aex` to the target version’s `Support Files\Plug-ins\` folder.
+If a version is missing, click **Locate AE** at the bottom left and select its `AfterFX.exe`. The installer adds it to your selection.
+
+On the success screen, click **Open install folder** to open `Support Files\Plug-ins` for each selected version, or click **Close** to exit. If AE is open, save your work and restart AE.
+
+For scripted installation, place `Install.cmd` next to `SpineAE.aex`. Run `.\Install.cmd -List` to list versions or `.\Install.cmd 2026` to install into AE 2026. If several installations share a year, select one by number or specify its full path. For manual installation, copy `SpineAE.aex` to the target version’s `Support Files\Plug-ins\` folder.
 
 ### Getting Started in 3 Steps
 
@@ -149,7 +151,8 @@ cmake --build build --parallel
 ctest --test-dir build --output-on-failure
 ```
 
-Build outputs:
+The standalone EXE installer is maintained separately. Building this repository produces the following files.
+
 - `dist/SpineAE.aex` — Single-file AE plugin (all Spine runtimes and image/color libraries statically linked)
 - `dist/Install.cmd` — Windows installer with automatic AE version detection
 - `dist/licenses/` — Automatically collected third-party license notices

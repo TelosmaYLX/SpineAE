@@ -4,6 +4,9 @@
 /docs/Spine_for_AE_*.md
 /tests/host/mesh-overlay.md
 
+# Local Windows setup project
+/tools/setup/
+
 # Local, read-only SDKs, runtimes, and sample assets
 /docs/AfterEffectsSDK_*/
 /docs/aegp-suites/
