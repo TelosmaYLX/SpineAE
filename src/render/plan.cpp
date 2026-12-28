@@ -5,7 +5,7 @@
 
 namespace sae {
 // Texels covered by one screen pixel. Compute once per transformed triangle,
-// shared by every covered sample and both render backends.
+// shared by every covered sample and all render backends.
 float textureLod(const SaVertex* v,float area,const SaPatch& patch) {
     float du1=(v[1].u-v[0].u)*patch.pageWidth,du2=(v[2].u-v[0].u)*patch.pageWidth;
     float dv1=(v[1].v-v[0].v)*patch.pageHeight,dv2=(v[2].v-v[0].v)*patch.pageHeight;

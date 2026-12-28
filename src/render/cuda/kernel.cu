@@ -8,7 +8,7 @@ __device__ __forceinline__ void rasterize(sae::raster::Scene scene,const sae::Ti
     int y=blockIdx.y*blockDim.y+threadIdx.y;
     if (x>=width || y>=height) return;
     sae::Tile tile=tiles[blockIdx.y*gridDim.x+blockIdx.x];
-    auto color=sae::raster::shade<Grouped>(scene,tile,x,y);
+    auto color=sae::raster::shade(scene,tile,x,y,Grouped);
     auto row=reinterpret_cast<float4*>(dst+static_cast<unsigned long long>(y)*stride);
     row[x]=make_float4(color.b,color.g,color.r,color.a);
 }

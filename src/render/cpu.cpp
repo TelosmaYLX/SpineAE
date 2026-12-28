@@ -52,7 +52,7 @@ int hitSlot(const SaFrame& frame,const Transform& matrix,const std::vector<Textu
             if (!area || !std::isfinite(area)) continue;
             if (area<0) std::swap(v[1],v[2]);
             float u,w;
-            if (!raster::coords(triangle,point.x,point.y,u,w)) continue;
+            if (!raster::coords(triangle,point.x,point.y,&u,&w)) continue;
             if (replaced) return draw.slot;
             const auto& page=textures.at(draw.page);
             auto& p=draw.patch;
@@ -85,13 +85,12 @@ void renderCpu(const Plan& plan,const std::vector<Texture>& textures,Surface s,b
         pages.push_back(bindings.view(i,bindings.pages[i]->rgba.data()));
     }
     pages.insert(pages.end(),external.begin(),external.end());
-    if (plan.settings.alpha!=Alpha::automatic)
-        for (auto& page:pages) if (!page.lockAlpha) page.pma=plan.settings.alpha==Alpha::premultiplied;
+    applyAlpha(pages,plan.settings.alpha);
     raster::Scene scene{plan.triangles.data(),bindings.materials.data(),plan.refs.data(),pages.data(),
                         plan.settings.samples,plan.settings.filter==Filter::nearest,
                         plan.settings.band!=0,plan.settings.straightOutput,plan.groups.empty()?nullptr:plan.groups.data()};
     if (scene.straight && scene.front)
-        scene.quantum=s.format==Format::argb8?1.f/255:s.format==Format::argb16?1.f/32768:0;
+        scene.quantum=s.format==Format::argb8?1.f/255:s.format==Format::argb16?1.f/32768:plan.settings.quantum;
     auto render=[&](const Tile& tile) {
         int index=int(&tile-plan.tiles.data());
         int x0=index%plan.columns*Plan::tileSize, y0=index/plan.columns*Plan::tileSize;

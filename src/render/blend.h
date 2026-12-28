@@ -1,5 +1,5 @@
 #pragma once
-// Included by pixel.h in the CPU and NVRTC builds. All inputs and outputs are PMA.
+// Included by pixel.h in the CPU, CUDA and OpenCL builds. All inputs and outputs are PMA.
 // Special modes work on straight RGB as in the upstream render/blend.inc shader.
 SAE_INLINE float low(Color c) { return fminf(c.r,fminf(c.g,c.b)); }
 SAE_INLINE float high(Color c) { return fmaxf(c.r,fmaxf(c.g,c.b)); }
@@ -8,7 +8,7 @@ SAE_INLINE Color setLuma(Color c,float y) {
     float delta=y-luma(c);
     c.r+=delta; c.g+=delta; c.b+=delta;
     float lo=low(c),hi=high(c);
-    Color gray{y,y,y,0};
+    Color gray={y,y,y,0};
     if (lo<0) c=lerp(gray,c,y/(y-lo));
     if (hi>1) c=lerp(gray,c,(1-y)/(hi-y));
     return c;
@@ -16,7 +16,7 @@ SAE_INLINE Color setLuma(Color c,float y) {
 SAE_INLINE Color setChroma(Color c,Color reference) {
     float lo=low(c),range=high(c)-lo;
     float factor=range>0?(high(reference)-low(reference))/range:0;
-    return {(c.r-lo)*factor,(c.g-lo)*factor,(c.b-lo)*factor,0};
+    return rgba((c.r-lo)*factor,(c.g-lo)*factor,(c.b-lo)*factor,0);
 }
 SAE_INLINE float burn(float d,float s) { return saturate(1-(1-d)/fmaxf(s,.0001f)); }
 SAE_INLINE float dodge(float d,float s) { return saturate(d/fmaxf(1-s,.0001f)); }
@@ -33,7 +33,7 @@ SAE_INLINE float channel(float d,float s,int mode,float amount) {
     case SA_VIVID_LIGHT: return shift<0?burn(d,1+shift):dodge(d,shift);
     case SA_LINEAR_LIGHT: return saturate(d+shift);
     case SA_PIN_LIGHT: return shift<0?fminf(d,1+shift):fmaxf(d,shift);
-    case SA_HARD_MIX: return amount<1?saturate((d-amount*(1-s))/(1-amount)):float(d+s>=1-.5f/255);
+    case SA_HARD_MIX: return amount<1?saturate((d-amount*(1-s))/(1-amount)):(float)(d+s>=1-.5f/255);
     case SA_DIFFERENCE: return fabsf(d-s*amount);
     case SA_DIVIDE: {
         float divisor=1-(1-s)*amount;
@@ -50,23 +50,23 @@ SAE_INLINE Color straightBlend(Color d,Color s,int mode,float amount) {
     case SA_SATURATION: return setLuma(setChroma(d,s),luma(d));
     case SA_COLOR: return setLuma(s,luma(d));
     case SA_LUMINOSITY: return setLuma(d,luma(s));
-    default: return {channel(d.r,s.r,mode,amount),channel(d.g,s.g,mode,amount),
-                     channel(d.b,s.b,mode,amount),0};
+    default: return rgba(channel(d.r,s.r,mode,amount),channel(d.g,s.g,mode,amount),
+                     channel(d.b,s.b,mode,amount),0);
     }
 }
 
 #ifdef __CUDACC__
 #define SAE_BLEND_FN __device__ __noinline__
 #else
-#define SAE_BLEND_FN inline
+#define SAE_BLEND_FN SAE_INLINE
 #endif
 SAE_BLEND_FN Color backdrop(Color dst,Color src,int mode,float amount,bool spill) {
     // Additive RGB may exceed alpha. Count it as coverage when unpremultiplying.
     float sa=fmaxf(high(src),src.a),da=fmaxf(high(dst),dst.a);
     if (sa<=0) return dst;
-    if (da<=0) return spill?Color{src.r,src.g,src.b,sa}:dst;
-    auto rgb=straightBlend(scale(dst,1/da),scale(src,1/sa),mode,amount);
-    auto out=plus(scale(dst,1-sa),scale(rgb,sa*da));
+    if (da<=0) return spill?rgba(src.r,src.g,src.b,sa):dst;
+    Color rgb=straightBlend(scale(dst,1/da),scale(src,1/sa),mode,amount);
+    Color out=plus(scale(dst,1-sa),scale(rgb,sa*da));
     if (spill) out=plus(out,scale(src,1-da));
     out.a=spill?sa+dst.a*(1-sa):dst.a;
     return out;
@@ -84,7 +84,7 @@ SAE_INLINE float simple(float d,float s,float alpha,int mode) {
     }
 }
 
-SAE_INLINE Color blend(Color dst,Color src,int flags,float amount=1) {
+SAE_INLINE Color blend(Color dst,Color src,int flags,float amount SAE_DEFAULT(1)) {
     int mode=flags&SA_MODE_MASK;
     if (mode==SA_HIDDEN) return dst;
     if (mode>=SA_DARKER_COLOR) return backdrop(dst,src,mode,amount,(flags&SA_SPILL)!=0);
@@ -94,22 +94,22 @@ SAE_INLINE Color blend(Color dst,Color src,int flags,float amount=1) {
     Color out;
     switch (mode) {
     case SA_NORMAL:
-        return {src.r+dst.r*inv,src.g+dst.g*inv,src.b+dst.b*inv,a};
+        return rgba(src.r+dst.r*inv,src.g+dst.g*inv,src.b+dst.b*inv,a);
     case SA_ADDITIVE: {
-        if (!keep) return {src.r+dst.r,src.g+dst.g,src.b+dst.b,saturate(src.a+dst.a)};
+        if (!keep) return rgba(src.r+dst.r,src.g+dst.g,src.b+dst.b,saturate(src.a+dst.a));
         float pass=1-src.a*(1-amount);
-        out={src.r+dst.r*pass,src.g+dst.g*pass,src.b+dst.b*pass,1-(1-dst.a)*pass};
+        out=rgba(src.r+dst.r*pass,src.g+dst.g*pass,src.b+dst.b*pass,1-(1-dst.a)*pass);
         break;
     }
     case SA_MULTIPLY:
-        out={dst.r*(src.r+inv),dst.g*(src.g+inv),dst.b*(src.b+inv),a};
+        out=rgba(dst.r*(src.r+inv),dst.g*(src.g+inv),dst.b*(src.b+inv),a);
         break;
     case SA_SCREEN:
-        out={src.r+dst.r*(1-src.r),src.g+dst.g*(1-src.g),src.b+dst.b*(1-src.b),a};
+        out=rgba(src.r+dst.r*(1-src.r),src.g+dst.g*(1-src.g),src.b+dst.b*(1-src.b),a);
         break;
     default:
-        out={simple(dst.r,src.r,src.a,mode),simple(dst.g,src.g,src.a,mode),
-             simple(dst.b,src.b,src.a,mode),a};
+        out=rgba(simple(dst.r,src.r,src.a,mode),simple(dst.g,src.g,src.a,mode),
+             simple(dst.b,src.b,src.a,mode),a);
     }
     if (keep) { out.r=saturate(out.r); out.g=saturate(out.g); out.b=saturate(out.b); }
     return out;

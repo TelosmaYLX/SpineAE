@@ -3,6 +3,10 @@
 #include <array>
 
 namespace sae {
+inline void applyAlpha(std::vector<PageView>& pages,Alpha alpha) {
+    if (alpha!=Alpha::automatic)
+        for (auto& page:pages) if (!page.lockAlpha) page.pma=alpha==Alpha::premultiplied;
+}
 // Ordered, unique texture bindings for the draw list. A zero rectangle
 // binds an ordinary resident page. Otherwise only that region needs pixels.
 struct Bindings {

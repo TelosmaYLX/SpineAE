@@ -4,7 +4,7 @@
 #include <array>
 
 namespace sae::gpu {
-// The owner supplies memory for its current device. AE allocations never use cuMemAlloc.
+// The owner supplies memory for its current device, including opaque OpenCL buffers.
 struct Memory {
     virtual ~Memory()=default;
     virtual void* allocate(size_t bytes)=0;
@@ -23,19 +23,29 @@ struct Metrics {
     size_t frameBytes=0,hits=0;
     size_t textureBytes=0,scratchBytes=0,entries=0,uploads=0,evictions=0;
 };
-class Cuda {
-public:
+struct Renderer {
     static constexpr size_t defaultBudget=384ull<<20;
+    virtual ~Renderer()=default;
+    virtual bool restore(const FrameKey&,void* deviceBgra,int stride,void* queue)=0;
+    virtual void render(Memory&,const Plan&,const Asset&,void* deviceBgra,int stride,void* queue,
+                        const FrameKey* key=nullptr,const std::vector<PageView>& external={})=0;
+    virtual Metrics metrics() const=0;
+    virtual void purge(Memory&) noexcept=0;
+};
+std::unique_ptr<Renderer> makeOpenCL(void* context,void* device,size_t budget=Renderer::defaultBudget);
+
+class Cuda final : public Renderer {
+public:
     // AE supplies its device context explicitly. Standalone callers can keep one current.
     explicit Cuda(size_t budget=defaultBudget,void* context=nullptr);
-    ~Cuda();
+    ~Cuda() override;
     Cuda(const Cuda&)=delete;
     Cuda& operator=(const Cuda&)=delete;
-    bool restore(const FrameKey&,void* deviceBgra,int stride,void* stream);
+    bool restore(const FrameKey&,void* deviceBgra,int stride,void* stream) override;
     void render(Memory&,const Plan&,const Asset&,void* deviceBgra,int stride,void* stream,
-                const FrameKey* key=nullptr,const std::vector<PageView>& external={});
-    Metrics metrics() const;
-    void purge(Memory&) noexcept;
+                const FrameKey* key=nullptr,const std::vector<PageView>& external={}) override;
+    Metrics metrics() const override;
+    void purge(Memory&) noexcept override;
 private:
     struct State;
     std::unique_ptr<State> state;

@@ -32,25 +32,36 @@ typedef struct SaGroup {
     float amount;
 } SaGroup;
 enum { SA_MAX_DEPTH=32 };
+#if defined(__cplusplus) || defined(__OPENCL_C_VERSION__)
 #ifdef __cplusplus
 namespace sae {
-struct Tile { unsigned start,count,firstFront; };
-struct Triangle { SaVertex v[3]; unsigned material; float footprint; };
-struct Material { SaColor light,dark; int page,blend,foreground; unsigned group; float amount; SaPatch patch; };
-struct PageView {
+#define SAE_INIT(x) =x
+#else
+#define SAE_INIT(x)
+#endif
+typedef struct Tile { unsigned start,count,firstFront; } Tile;
+typedef struct Triangle { SaVertex v[3]; unsigned material; float footprint; } Triangle;
+typedef struct Material { SaColor light,dark; int page,blend,foreground; unsigned group; float amount; SaPatch patch; } Material;
+typedef struct PageView {
+#ifdef __OPENCL_C_VERSION__
+    __global const unsigned char* rgba;
+#else
     const unsigned char* rgba=nullptr;
-    int width=0,height=0,pma=0;
-    int channelBytes=1;
-    unsigned repeat=0;
-    bool minNearest=false,magNearest=false,mipNearest=false,cropped=false;
-    unsigned blockShift=0;
-    unsigned firstBlock=0,skippedTexels=0;
-    int rowBytes=0;
-    int format=SA_PIXEL_RGBA;
-    bool lockAlpha=false;
-    bool windowed=false;
-    int originX=0,originY=0;
-    float refWidth=0,refHeight=0;
-};
+#endif
+    int width SAE_INIT(0),height SAE_INIT(0),pma SAE_INIT(0);
+    int channelBytes SAE_INIT(1);
+    unsigned repeat SAE_INIT(0);
+    unsigned char minNearest SAE_INIT(0),magNearest SAE_INIT(0),mipNearest SAE_INIT(0),cropped SAE_INIT(0);
+    unsigned blockShift SAE_INIT(0);
+    unsigned firstBlock SAE_INIT(0),skippedTexels SAE_INIT(0);
+    int rowBytes SAE_INIT(0);
+    int format SAE_INIT(SA_PIXEL_RGBA);
+    unsigned char lockAlpha SAE_INIT(0),windowed SAE_INIT(0);
+    int originX SAE_INIT(0),originY SAE_INIT(0);
+    float refWidth SAE_INIT(0),refHeight SAE_INIT(0);
+} PageView;
+#undef SAE_INIT
+#ifdef __cplusplus
 }
+#endif
 #endif

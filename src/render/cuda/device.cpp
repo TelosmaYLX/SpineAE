@@ -1,7 +1,6 @@
-#include "sae/gpu.h"
+#include "../device.h"
 #include "driver.h"
 #include "../pixel.h"
-#include "../textures.h"
 #include "raster.ptx.inc"
 #include <algorithm>
 #include <cmath>
@@ -20,80 +19,6 @@ struct Current {
     }
     ~Current() { if (context) api.pop(&context); }
 };
-struct DeviceFull : std::bad_alloc {};
-struct Buffer {
-    void* data=nullptr;
-    size_t size=0;
-    void reset(Memory& mem) noexcept {
-        if (data) mem.release(data);
-        data=nullptr;size=0;
-    }
-    void reserve(Memory& mem,size_t bytes) {
-        if (bytes<=size) return;
-        reset(mem);
-        try { data=mem.allocate(bytes); }
-        catch (const std::bad_alloc&) { throw DeviceFull(); }
-        if (!data) throw DeviceFull();
-        size=bytes;
-    }
-};
-struct Levels {
-    unsigned first=0,last=32;
-    bool covers(Levels other) const { return first<=other.first && last>=other.last; }
-};
-// A cropped attachment uses one contiguous logical mip pyramid. Include
-// both trilinear neighbors of every triangle.
-std::vector<Levels> levelsFor(const Plan& plan,const Bindings& bindings) {
-    if (!bindings.streamed) return {Levels{}};
-    std::vector<Levels> levels(bindings.pages.size(),{32,0});
-    for (auto& tri:plan.triangles) {
-        auto& m=bindings.materials[tri.material];
-        if (size_t(m.page)>=levels.size()) continue;
-        auto& range=levels[m.page];
-        float lod=plan.settings.filter==Filter::nearest || !m.patch.offset?0.f:std::min(32.f,tri.footprint);
-        range.first=std::min(range.first,unsigned(lod));
-        range.last=std::max(range.last,unsigned(std::ceil(lod)));
-    }
-    return levels;
-}
-
-// Sparse blocks are appended in logical order. Copy just the required
-// table entries and occupied blocks, preserving partial blocks at both ends.
-struct Slice {
-    size_t table=0,entries=0,payload=0,bytes=0;
-    size_t header() const { return (entries*sizeof(uint32_t)+15)&~size_t(15); }
-    Slice(const Texture& t,Levels& range) {
-        if (!t.blockShift || t.rgba.size()<65536 || !t.sampling.mip || (!range.first && range.last)) {
-            bytes=t.rgba.size();
-            range={};
-            return;
-        }
-        int w=t.width,h=t.height;
-        size_t start=0,end=0;
-        for (unsigned level=0;;++level) {
-            end+=size_t(w)*h;
-            if (level>=range.last || (w==1 && h==1)) break;
-            if (level<range.first) start=end;
-            w=std::max(1,w/2);h=std::max(1,h/2);
-        }
-        size_t block=1u<<t.blockShift,texel=4*t.channelBytes;
-        table=start/block;
-        entries=(end-1)/block+1-table;
-        auto index=reinterpret_cast<const uint32_t*>(t.rgba.data())+table;
-        size_t left=0,right=entries-1;
-        while (left<entries && !index[left]) ++left;
-        if (left==entries) return;
-        while (!index[right]) --right;
-        payload=index[left]*texel;
-        bytes=(index[right]-index[left]+block)*texel;
-        // The full-size level starts at the front of the original buffer.
-        // Keep its table in place so this common case is a single transfer.
-        if (!table) {
-            bytes+=payload;
-            entries=0;
-        }
-    }
-};
 struct Resident {
     fs::path path;
     uint64_t revision;
@@ -103,15 +28,7 @@ struct Resident {
     Buffer texture;
     std::vector<PageView> pages;
 };
-struct Packet {
-    std::vector<unsigned char> bytes;
-    template<class T> size_t pack(const std::vector<T>& src) {
-        size_t at=(bytes.size()+15)&~size_t(15);
-        bytes.resize(at+src.size()*sizeof(T));
-        if (!src.empty()) std::memcpy(bytes.data()+at,src.data(),src.size()*sizeof(T));
-        return at;
-    }
-};
+
 }
 
 struct Cuda::State {
@@ -309,7 +226,7 @@ struct Cuda::State {
     const Resident* upload(Memory& mem,const Asset& asset,const Bindings& bindings,size_t first,size_t count,
                            const std::vector<const Resident*>& pinned,Levels levels,std::unique_lock<std::mutex>& lock) {
         auto begin=bindings.keys.begin()+first;
-        Slice slice(*bindings.pages[first],levels);
+        TextureSlice slice(*bindings.pages[first],levels);
         size_t total=slice.header()+slice.bytes;
         for (size_t i=first+1;i<first+count;++i) total+=bindings.pages[i]->rgba.size();
         while (stats.textureBytes+total>textureLimit || textures.size()>=1024)
@@ -338,18 +255,14 @@ struct Cuda::State {
             for (size_t i=first;i<first+count;++i) {
                 auto& t=*bindings.pages[i];
                 entry.pages.push_back(bindings.view(i,address));
-                if (slice.entries) {
-                    auto& view=entry.pages.back();
-                    view.firstBlock=unsigned(slice.table);
-                    copy(CUdeviceptr(address),t.rgba.data()+4*slice.table,4*slice.entries);
-                    if (slice.bytes) {
-                        view.skippedTexels=unsigned((slice.payload-slice.header())/(4*t.channelBytes));
-                        copy(CUdeviceptr(address+slice.header()),t.rgba.data()+slice.payload,slice.bytes);
-                    }
+                if (i==first) {
+                    slice.upload(t,entry.pages.back(),[&](size_t offset,const void* pixels,size_t bytes) {
+                        copy(CUdeviceptr(address+offset),pixels,bytes);
+                    });
+                    address+=slice.header()+slice.bytes;
                 } else if (!t.rgba.empty()) {
-                    size_t bytes=i==first?slice.bytes:t.rgba.size();
-                    copy(CUdeviceptr(address),t.rgba.data(),bytes);
-                    address+=bytes;
+                    copy(CUdeviceptr(address),t.rgba.data(),t.rgba.size());
+                    address+=t.rgba.size();
                 }
             }
             // Bindings retain all host pixels until this stream completes.
@@ -426,15 +339,7 @@ struct Cuda::State {
         CUDA_CHECK(api.wait(lane.done));
         auto& scratch=lane.scratch;
         auto& packet=lane.packet;
-        if (plan.settings.alpha!=Alpha::automatic)
-            for (auto& page:pages) if (!page.lockAlpha) page.pma=plan.settings.alpha==Alpha::premultiplied;
-        packet.bytes.clear();
-        auto triangles=packet.pack(plan.triangles);
-        auto materials=packet.pack(bindings.materials);
-        auto groups=packet.pack(plan.groups);
-        auto refs=packet.pack(plan.refs);
-        auto views=packet.pack(pages);
-        auto tiles=packet.pack(plan.tiles);
+        auto d=packet.prepare(plan,bindings,pages,stride);
         if (packet.bytes.size()>scratch.size) {
             scratch.reserve(mem,packet.bytes.size());
             if (lane.staging) api.unpin(lane.staging);
@@ -444,18 +349,15 @@ struct Cuda::State {
         }
         auto p=static_cast<unsigned char*>(scratch.data);
         std::memcpy(lane.staging,packet.bytes.data(),packet.bytes.size());
-        raster::Scene scene{reinterpret_cast<Triangle*>(p+triangles),reinterpret_cast<Material*>(p+materials),
-                            reinterpret_cast<unsigned*>(p+refs),reinterpret_cast<PageView*>(p+views),
-                            plan.settings.samples,plan.settings.filter==Filter::nearest,
-                            plan.settings.band!=0,plan.settings.straightOutput,
-                            plan.groups.empty()?nullptr:reinterpret_cast<SaGroup*>(p+groups),
-                            plan.settings.straightOutput && plan.settings.band?plan.settings.quantum:0.f};
-        auto tileData=p+tiles;
-        int w=plan.width,h=plan.height;
-        void* args[]={&scene,&tileData,&dst,&w,&h,&stride};
+        raster::Scene scene{reinterpret_cast<Triangle*>(p+d.triangles),reinterpret_cast<Material*>(p+d.materials),
+                            reinterpret_cast<unsigned*>(p+d.refs),reinterpret_cast<PageView*>(p+d.pages),
+                            d.samples,d.nearest,d.front,d.straight,
+                            d.grouped?reinterpret_cast<SaGroup*>(p+d.groups):nullptr,d.quantum};
+        auto tileData=p+d.tiles;
+        void* args[]={&scene,&tileData,&dst,&d.width,&d.height,&d.stride};
         CUDA_CHECK(api.uploadAsync(CUdeviceptr(p),lane.staging,packet.bytes.size(),stream));
         try {
-            CUDA_CHECK(api.launch(plan.groups.empty()?plain:grouped,plan.columns,plan.rows,1,Plan::tileSize,Plan::tileSize,1,0,stream,args,nullptr));
+            CUDA_CHECK(api.launch(d.grouped?grouped:plain,d.columns,plan.rows,1,d.tileSize,d.tileSize,1,0,stream,args,nullptr));
             CUDA_CHECK(api.record(lane.done,stream));
         } catch (...) { api.sync(stream);throw; }
         if (scratch.size>(64ull<<20)) {
@@ -495,39 +397,23 @@ bool Cuda::restore(const FrameKey& key,void* dst,int stride,void* stream) {
 }
 void Cuda::render(Memory& mem,const Plan& plan,const Asset& asset,void* dst,int stride,void* stream,const FrameKey* key,
                   const std::vector<PageView>& external) {
-    if ((key && (key->width!=plan.width || key->height!=plan.height)) || !dst || stride<plan.width*16 || plan.tiles.size()!=size_t(plan.columns)*plan.rows)
-        throw std::invalid_argument("GPU 帧无效");
+    validateFrame(plan,dst,stride,key);
     auto queue=static_cast<CUstream>(stream);
     try {
         state->render(mem,plan,asset,dst,stride,queue,key,external);
     } catch (const DeviceFull&) {
-        // AE already checked out a GPU world. Finish this frame on the CPU
-        // and copy BGRA into that world without requesting more device memory.
-        int row=plan.width*16;
-        std::vector<SaColor> pixels(size_t(plan.width)*plan.height);
-        std::vector<PageView> hostExternal=external;
-        std::vector<std::vector<unsigned char>> downloaded;
         Current current(state->api,state->context);
         CUDA_CHECK(state->api.sync(queue));
-        if (!hostExternal.empty()) {
-            downloaded.reserve(hostExternal.size());
-            for (auto& ext:hostExternal) {
-                if (!ext.rgba || ext.width<=0 || ext.height<=0 || ext.format!=SA_PIXEL_AE_BGRA32F) continue;
-                size_t rowBytes=size_t(ext.width)*16;
-                size_t srcPitch=ext.rowBytes?size_t(ext.rowBytes):rowBytes;
-                auto& buf=downloaded.emplace_back(rowBytes*size_t(ext.height));
-                if (srcPitch==rowBytes) CUDA_CHECK(state->api.download(buf.data(),CUdeviceptr(ext.rgba),buf.size()));
-                else for (int y=0;y<ext.height;++y)
-                    CUDA_CHECK(state->api.download(buf.data()+size_t(y)*rowBytes,CUdeviceptr(ext.rgba)+size_t(y)*srcPitch,rowBytes));
-                ext.rgba=buf.data();
-                ext.rowBytes=int(rowBytes);
-            }
-        }
-        renderCpu(plan,asset.textures,{pixels.data(),plan.width,plan.height,row,Format::rgba32f},true,hostExternal);
-        for (auto& p:pixels) std::swap(p.r,p.b);
-        if (row==stride) CUDA_CHECK(state->api.upload(CUdeviceptr(dst),pixels.data(),pixels.size()*16));
-        else for (int y=0;y<plan.height;++y)
-            CUDA_CHECK(state->api.upload(CUdeviceptr(dst)+size_t(y)*stride,pixels.data()+size_t(y)*plan.width,row));
+        cpuFallback(plan,asset,external,[&](const PageView& ext,unsigned char* data,size_t row) {
+            size_t pitch=ext.rowBytes?ext.rowBytes:row;
+            if (pitch==row) CUDA_CHECK(state->api.download(data,CUdeviceptr(ext.rgba),row*ext.height));
+            else for (int y=0;y<ext.height;++y)
+                CUDA_CHECK(state->api.download(data+y*row,CUdeviceptr(ext.rgba)+y*pitch,row));
+        },[&](const SaColor* pixels,int row) {
+            if (row==stride) CUDA_CHECK(state->api.upload(CUdeviceptr(dst),pixels,size_t(row)*plan.height));
+            else for (int y=0;y<plan.height;++y)
+                CUDA_CHECK(state->api.upload(CUdeviceptr(dst)+size_t(y)*stride,pixels+size_t(y)*plan.width,row));
+        });
         CUDA_CHECK(state->api.sync(nullptr));
     }
 }
