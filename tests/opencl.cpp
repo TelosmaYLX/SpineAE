@@ -17,7 +17,6 @@ struct TestApi : cl::Api {
     TEST_CL_FN(ReleaseCommandQueue);
     TEST_CL_FN(CreateUserEvent);
     TEST_CL_FN(SetUserEventStatus);
-    TEST_CL_FN(EnqueueBarrierWithWaitList);
     TEST_CL_FN(CreateBuffer);
     TEST_CL_FN(ReleaseMemObject);
     TEST_CL_FN(EnqueueReadBuffer);
@@ -197,6 +196,53 @@ void concurrent(Context& ctx,cl_device_id device) {
     CHECK(ctx.blocks.empty());
 }
 
+void unorderedAccess(Context& ctx,cl_device_id device) {
+    // A driver can execute an out-of-order queue in order. Check the ordering
+    // at submission too, so the regression doesn't depend on a race.
+    static const cl::Api driver;
+    static bool ordered;
+    cl::Api api;
+    api.EnqueueBarrierWithWaitList=[](auto q,auto count,auto events,auto out) {
+        ordered=!count && !events;
+        return driver.EnqueueBarrierWithWaitList(q,count,events,out);
+    };
+    api.Finish=[](auto... args) {
+        ordered=true;
+        return driver.Finish(args...);
+    };
+    api.EnqueueCopyBuffer=[](auto... args) {
+        CHECK(ordered);
+        ordered=false;
+        return driver.EnqueueCopyBuffer(args...);
+    };
+    api.EnqueueNDRangeKernel=[](auto... args) {
+        CHECK(ordered);
+        ordered=false;
+        return driver.EnqueueNDRangeKernel(args...);
+    };
+    api.EnqueueCopyBufferRect=[](auto... args) {
+        CHECK(ordered);
+        return driver.EnqueueCopyBufferRect(args...);
+    };
+    api.EnqueueReadBufferRect=[](auto... args) {
+        CHECK(ordered);
+        return driver.EnqueueReadBufferRect(args...);
+    };
+    auto renderer=cl::makeRenderer(std::move(api),ctx.ctx,device);
+    ordered=false;
+    externalTextures(ctx,*renderer); // Both the GPU copy and DeviceFull readback.
+    Plan plan(1,1);
+    plan.bin();
+    FrameKey key{{1},0,0,1,1};
+    auto dst=ctx.allocate(16);
+    renderer->render(ctx,plan,{},dst,16,ctx.queue,&key);
+    ordered=false;
+    CHECK(renderer->restore(key,dst,16,ctx.queue));
+    renderer->purge(ctx);
+    ctx.release(dst);
+    CHECK(ctx.blocks.empty());
+}
+
 void exercise(const TestApi& api,cl_device_id device,const fs::path& root,bool bench) {
     char name[512]{};
     SAE_CL_CHECK(api.GetDeviceInfo(device,CL_DEVICE_NAME,sizeof(name),name,nullptr));
@@ -216,7 +262,7 @@ void exercise(const TestApi& api,cl_device_id device,const fs::path& root,bool b
         auto queue=api.CreateCommandQueue(ctx.ctx,device,CL_QUEUE_OUT_OF_ORDER_EXEC_MODE_ENABLE,&status);
         SAE_CL_CHECK(status);
         std::swap(ctx.queue,queue);
-        externalTextures(ctx,*renderer);
+        unorderedAccess(ctx,device);
         std::swap(ctx.queue,queue);
         SAE_CL_CHECK(api.ReleaseCommandQueue(queue));
     }

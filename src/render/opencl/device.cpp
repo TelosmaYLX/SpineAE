@@ -47,6 +47,11 @@ class OpenCL final : public Renderer {
         SAE_CL_CHECK(api.GetCommandQueueInfo(q,CL_QUEUE_PROPERTIES,sizeof(flags),&flags,nullptr));
         return (flags&CL_QUEUE_OUT_OF_ORDER_EXEC_MODE_ENABLE)!=0;
     }
+    // AE may still be writing a replacement world or using the output.
+    // An empty wait list orders subsequent commands after all prior work.
+    void barrier(cl_command_queue q) const {
+        SAE_CL_CHECK(api.EnqueueBarrierWithWaitList(q,0,nullptr,nullptr));
+    }
     cl_int wait(cl_event& event) noexcept {
         if (!event) return CL_SUCCESS;
         auto status=api.WaitForEvents(1,&event);
@@ -148,11 +153,13 @@ class OpenCL final : public Renderer {
         // The last event also guards returning the allocation to AE.
         cl_event next=nullptr;
         auto& used=image.used;
+        bool outOfOrder=unordered(q);
+        if (outOfOrder) barrier(q);
         SAE_CL_CHECK(api.EnqueueCopyBufferRect(q,buffer(src),buffer(dst),origin,origin,region,from,0,to,0,
                                                used?1:0,used?&used:nullptr,&next));
         if (used) api.ReleaseEvent(used);
         used=next;
-        SAE_CL_CHECK(unordered(q)?api.Finish(q):api.Flush(q));
+        SAE_CL_CHECK(outOfOrder?api.Finish(q):api.Flush(q));
     }
     void remember(Memory& mem,cl_command_queue q,const FrameKey& key,void* dst,int stride) {
         int pitch=key.width*16;
@@ -229,6 +236,7 @@ class OpenCL final : public Renderer {
         // tiles and let the driver pick a supported local size.
         const size_t global[]={size_t(d.columns)*d.tileSize,size_t(plan.rows)*d.tileSize};
         bool outOfOrder=unordered(q);
+        if (outOfOrder && !external.empty()) barrier(q);
         SAE_CL_CHECK(api.EnqueueWriteBuffer(q,data,CL_FALSE,0,packet.bytes.size(),packet.bytes.data(),0,nullptr,nullptr));
         try {
             for (size_t i=0;i<external.size();++i) {
@@ -236,7 +244,7 @@ class OpenCL final : public Renderer {
                 if (at!=CL_ULONG_MAX)
                     SAE_CL_CHECK(api.EnqueueCopyBuffer(q,buffer(external[i].rgba),data,0,at,worldBytes(external[i]),0,nullptr,nullptr));
             }
-            if (outOfOrder) SAE_CL_CHECK(api.Finish(q));
+            if (outOfOrder) barrier(q);
             cl_event done=nullptr;
             SAE_CL_CHECK(api.EnqueueNDRangeKernel(q,kernel,2,nullptr,global,nullptr,0,nullptr,&done));
             lane.done=done;
@@ -253,7 +261,7 @@ class OpenCL final : public Renderer {
     }
 
 public:
-    OpenCL(cl_context context,cl_device_id device,size_t limit):budget(limit) {
+    OpenCL(cl::Api driver,cl_context context,cl_device_id device,size_t limit):api(std::move(driver)),budget(limit) {
         if (!context || !device) throw std::runtime_error("Missing OpenCL context or device");
         cl_device_fp_config fp{};
         SAE_CL_CHECK(api.GetDeviceInfo(device,CL_DEVICE_SINGLE_FP_CONFIG,sizeof(fp),&fp,nullptr));
@@ -309,12 +317,13 @@ public:
             return;
         } catch (const DeviceFull&) {
         } catch (const cl::Error& error) {
-            api.Finish(q);
             if (error.code!=CL_MEM_OBJECT_ALLOCATION_FAILURE && error.code!=CL_OUT_OF_RESOURCES &&
                 error.code!=CL_OUT_OF_HOST_MEMORY) throw;
         }
+        auto status=api.Finish(q);
         clear(mem);
         lock.unlock();
+        SAE_CL_CHECK(status);
         const size_t origin[3]={};
         cpuFallback(plan,asset,external,[&](const PageView& page,unsigned char* pixels,size_t row) {
             const size_t region[]={row,size_t(page.height),1};
@@ -340,7 +349,10 @@ public:
 };
 }
 
+std::unique_ptr<Renderer> cl::makeRenderer(Api api,cl_context context,cl_device_id device,size_t budget) {
+    return std::make_unique<OpenCL>(std::move(api),context,device,budget);
+}
 std::unique_ptr<Renderer> makeOpenCL(void* context,void* device,size_t budget) {
-    return std::make_unique<OpenCL>(static_cast<cl_context>(context),static_cast<cl_device_id>(device),budget);
+    return cl::makeRenderer({},static_cast<cl_context>(context),static_cast<cl_device_id>(device),budget);
 }
 }

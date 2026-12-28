@@ -1,4 +1,5 @@
 #pragma once
+#include "sae/gpu.h"
 #include <windows.h>
 #define CL_TARGET_OPENCL_VERSION 120
 #include <CL/cl.h>
@@ -33,6 +34,7 @@ public:
     SAE_CL_FN(CreateKernel);
     SAE_CL_FN(ReleaseKernel);
     SAE_CL_FN(SetKernelArg);
+    SAE_CL_FN(EnqueueBarrierWithWaitList);
     SAE_CL_FN(EnqueueNDRangeKernel);
     SAE_CL_FN(EnqueueWriteBuffer);
     SAE_CL_FN(EnqueueCopyBuffer);
@@ -43,6 +45,8 @@ public:
     SAE_CL_FN(Finish);
 #undef SAE_CL_FN
 };
+std::unique_ptr<Renderer> makeRenderer(Api api,cl_context context,cl_device_id device,size_t budget=Renderer::defaultBudget);
+
 struct Error : std::runtime_error {
     cl_int code;
     Error(cl_int code,const char* call):std::runtime_error(std::string(call)+" "+std::to_string(code)),code(code) {}
