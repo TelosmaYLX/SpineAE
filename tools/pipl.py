@@ -4,7 +4,7 @@ import subprocess
 import sys
 
 cl, sdk, source, output = map(Path, sys.argv[1:5])
-flags = ["/DSAE_CUDA_ENABLED"] if sys.argv[5] == "1" else []
+flags = ["/DSAE_GPU_ENABLED"] if sys.argv[5] == "1" else []
 rr, rrc = output.with_suffix(".rr"), output.with_suffix(".rrc")
 with rr.open("wb") as stream:
     subprocess.run([cl, "/nologo", "/EP", "/TC", *flags, "/I", sdk/"Headers", "/I", output.parent, source], stdout=stream, check=True)

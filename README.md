@@ -6,7 +6,7 @@
 
 [![Platform](https://img.shields.io/badge/Platform-Windows%20x64-0078D6?logo=windows&logoColor=white)](#系统要求)
 [![Spine](https://img.shields.io/badge/Spine-3.5%20--%205.0-FF6F00)](#支持的-spine-版本)
-[![Renderer](https://img.shields.io/badge/Renderer-CPU%20%2B%20CUDA-76B900?logo=nvidia&logoColor=white)](#核心特性)
+[![Renderer](https://img.shields.io/badge/Renderer-CPU%20%2B%20CUDA%20%2B%20OpenCL-3572A5)](#核心特性)
 [![License](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 
 **简体中文** | [English](README.en.md)
@@ -29,7 +29,7 @@
 - **逐帧烘焙与自动精简**：一键将骨骼或点附件轨迹烘焙为标准 AE 空对象（支持 3D 与父级坐标系换算）、将路径与裁剪附件烘焙为形状图层或蒙版路径，支持仅烘焙工作区及自动精简冗余关键帧。
 - **绘制顺序拆层与插槽贴图替换**：按深度动态拆层或固定提取不相邻插槽；单层最多支持 8 个插槽的动态贴图替换（支持「继承原网格」「自由替换」「自适应网格」三种模式及独立变换关键帧）。
 - **物理模拟与外部运动惯性**：支持 Spine 4.2+ 物理约束、硬切连续物理、AE 图层 / 父级链 / 表达式运动驱动惯性、附加风力 / 重力关键帧与预热时间。
-- **高保真渲染与色彩管理**：CPU 与原生 CUDA 共享光栅化算法，支持 8 / 16 / 32 位浮点、多帧渲染（MFR）、独立区域三线性 Mipmap、ICC 与 OpenColorIO（OCIO）工作空间、Spine 5.0 扩展混合模式与嵌套合并组，以及循环帧复用缓存。
+- **高保真渲染与色彩管理**：CPU、CUDA 和 OpenCL 共享光栅化算法，支持 8 / 16 / 32 位浮点、多帧渲染（MFR）、独立区域三线性 Mipmap、ICC 与 OpenColorIO（OCIO）工作空间、Spine 5.0 扩展混合模式与嵌套合并组，以及循环帧复用缓存。
 - **完整生产工作流**：原生对接 AE「收集文件」、全工程素材检查与批量重定位、带冲突解决的无损素材重载 / 替换、事件标记写入与音效图层自动排布、完整支持 `aerender` 渲染节点。
 - **中英文双语与界面缩放**：支持简体中文与 English 切换，提供 80%–150% 独立界面缩放。
 
@@ -50,7 +50,7 @@
 
 - **操作系统**：Windows 10 / 11（x64）
 - **宿主软件**：Adobe After Effects（Windows x64；开发与验证基线为 AE 2027，核心套件采用向下兼容设计）
-- **显卡（可选）**：支持 CUDA 的 NVIDIA 显卡自动启用 GPU 加速；无 CUDA 环境自动使用多线程 CPU 渲染
+- **GPU 加速可选**。插件跟随 AE「项目设置 → 视频渲染和效果」中的 [Mercury 加速方式](https://helpx.adobe.com/after-effects/desktop/get-started/technical-requirements/basics-gpu-after-effects.html)。NVIDIA 可选 CUDA，兼容的 AMD、Intel 显卡可选 OpenCL。选择软件渲染或设备初始化失败时使用多线程 CPU。
 
 ---
 
@@ -122,11 +122,12 @@ python tools/fetch_spine.py
 ### 3. 准备 CUDA 编译工具（可选）
 
 - 若本机已安装 **CUDA 12.8 Toolkit**，可直接跳过本步。
-- 若未安装完整 CUDA Toolkit 但希望启用 GPU 渲染，可下载仅构建期使用的 NVRTC 与头文件：
+- 若未安装完整 CUDA Toolkit 但希望启用 CUDA 渲染，可下载仅构建期使用的 NVRTC 与头文件：
   ```powershell
   python -m pip install --no-deps --require-hashes -r tools/cuda-requirements.txt --target build/cuda
   ```
-- 若仅构建纯 CPU 版本，在 CMake 配置时传入 `-DSAE_CUDA=OFF` 即可。
+- 默认构建同时启用 CUDA 与 OpenCL。CMake 自动下载 Khronos OpenCL 头文件，插件在 AE 提供 OpenCL 设备时加载系统驱动，无需单独安装 OpenCL SDK。
+- 只构建 OpenCL 和 CPU 时传入 `-DSAE_CUDA=OFF`。纯 CPU 构建还需传入 `-DSAE_OPENCL=OFF`。
 
 ### 4. 编译与运行测试
 
@@ -166,7 +167,7 @@ SpineAE/
 │   ├── time/             # 变速曲线积分、多轨时间轴与事件求值
 │   ├── runtime/          # 按版本符号隔离的 Spine 3.5–5.0 静态适配器
 │   ├── engine/           # 版本路由、只读资产缓存、并发求值上下文与几何变换
-│   ├── render/           # 统一三角形绘制管线（CPU 多线程光栅化 + CUDA 后端）
+│   ├── render/           # 统一三角形绘制管线（多线程 CPU、CUDA、OpenCL）
 │   └── ae/
 │       ├── model/        # 参数表、名称持久化绑定与面板视图状态（无 AE SDK 依赖）
 │       ├── shared/       # AE 套件封装、编码与内存句柄工具

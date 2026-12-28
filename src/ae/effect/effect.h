@@ -6,7 +6,7 @@
 #include <AE_ComputeCacheSuite.h>
 
 namespace sae::ae::effect {
-#ifdef SAE_CUDA_ENABLED
+#ifdef SAE_GPU_ENABLED
 void gpuSetup(PF_InData&,PF_OutData&,PF_GPUDeviceSetupExtra&);
 void gpuSetdown(PF_InData&,PF_GPUDeviceSetdownExtra&);
 void gpuRender(PF_InData&,PF_SmartRenderExtra&);

@@ -2,6 +2,7 @@
 #include "model/params.h"
 #include <AE_Effect.h>
 #include <AE_EffectCBSuites.h>
+#include <AE_EffectGPUSuites.h>
 #include <AE_EffectSuites.h>
 #include <AE_EffectUI.h>
 #include <AE_GeneralPlug.h>
@@ -177,6 +178,30 @@ int wmain(int argc,wchar_t** argv) {
         CHECK(mainAngles==9 && mainHidden==8);
         auto [viewAngles,viewHidden]=checkSetup(viewMain,false);
         CHECK(viewAngles==2 && viewHidden==2);
+
+        // A CPU-only host or an incomplete OpenCL device must not claim GPU support.
+        static PF_GPUDeviceSuite1 gpuSuite{};
+        gpuSuite.GetDeviceInfo=[](PF_ProgPtr,A_u_long,PF_GPUDeviceInfo* info)->PF_Err {
+            info->compatibleB=TRUE;
+            info->device_framework=PF_GPU_Framework_OPENCL;
+            return PF_Err_NONE;
+        };
+        SPBasicSuite gpuHost=basic;
+        gpuHost.AcquireSuite=[](const char* name,int32 version,const void** suite)->SPErr {
+            if (std::strcmp(name,kPFGPUDeviceSuite) || version!=kPFGPUDeviceSuiteVersion1) return kSPSuiteNotFoundError;
+            *suite=&gpuSuite;
+            return kSPNoError;
+        };
+        for (auto mainFn:{effectMain,viewMain}) for (auto host:{&basic,&gpuHost}) {
+            PF_InData in{};
+            in.pica_basicP=host;
+            PF_OutData out{};
+            PF_GPUDeviceSetupInput input{PF_GPU_Framework_OPENCL,0};
+            PF_GPUDeviceSetupOutput output{};
+            PF_GPUDeviceSetupExtra setup{&input,&output};
+            CHECK(mainFn(PF_Cmd_GPU_DEVICE_SETUP,&in,&out,nullptr,nullptr,&setup)==PF_Err_NONE);
+            CHECK(!output.gpu_data && !(out.out_flags2&PF_OutFlag2_SUPPORTS_GPU_RENDER_F32));
+        }
 
         // Verify the shipped AEGP console idle hook pauses all host polling and scripting during modal dialogs.
         struct HostMock {

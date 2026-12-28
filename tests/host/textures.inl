@@ -1,8 +1,9 @@
 void Run::textures(project::Session& h) {
     using namespace project;
     auto render=[&](const std::string& name,double time,bool gpu,int depth=8) {
-        script("var renderer=GpuAccelType."+std::string(gpu?"CUDA":"SOFTWARE")+
+        script("var renderer="+std::string(gpu?"$.global.spineQaRenderer":"GpuAccelType.SOFTWARE")+
                ",depth="+std::to_string(depth)+";app.project.bitsPerChannel=depth;"
+               "if($.global.spineQaRenderer==GpuAccelType.SOFTWARE)throw Error('GPU unavailable');"
                "app.project.gpuAccelType=renderer;"
                "if(app.project.gpuAccelType!=renderer || app.project.bitsPerChannel!=depth)"
                "throw Error('Texture render settings');");

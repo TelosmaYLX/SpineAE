@@ -609,7 +609,7 @@ void readProjectMedia(SPBasicSuite* basic) {
 }
 
 void preRender(PF_InData& in,PF_PreRenderExtra& extra,bool view) {
-#ifdef SAE_CUDA_ENABLED
+#ifdef SAE_GPU_ENABLED
     extra.output->flags|=PF_RenderOutputFlag_GPU_RENDER_POSSIBLE;
 #endif
     auto f=std::make_unique<Frame>();
@@ -625,7 +625,7 @@ void preRender(PF_InData& in,PF_PreRenderExtra& extra,bool view) {
     f->result=intersect(f->bounds,extra.input->output_request.rect);
     out.result_rect=f->result;
     out.max_result_rect=f->bounds;
-#ifdef SAE_CUDA_ENABLED
+#ifdef SAE_GPU_ENABLED
     if (!f->geometry)
         out.flags&=~PF_RenderOutputFlag_GPU_RENDER_POSSIBLE;
 #endif

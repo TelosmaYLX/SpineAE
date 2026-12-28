@@ -8,13 +8,13 @@
 namespace sae::ae::effect {
 namespace {
 // Both effects use AE's device allocator. Only share allocations within
-// the exact same host, device index and CUDA context.
-using DeviceKey=std::tuple<SPBasicSuite*,A_u_long,void*>;
+// the same host, framework, device and context. The queue may change per render.
+using DeviceKey=std::tuple<SPBasicSuite*,A_u_long,void*,PF_GPU_Framework,void*>;
 std::mutex devicesMutex;
-std::map<DeviceKey,std::weak_ptr<gpu::Cuda>> devices;
+std::map<DeviceKey,std::weak_ptr<gpu::Renderer>> devices;
 struct Device {
     DeviceKey key;
-    std::shared_ptr<gpu::Cuda> cuda;
+    std::shared_ptr<gpu::Renderer> renderer;
 };
 
 class HostMemory final : public gpu::Memory {
@@ -36,20 +36,35 @@ public:
 void gpuSetup(PF_InData& in,PF_OutData& out,PF_GPUDeviceSetupExtra& extra) {
     out.out_flags2=0;
     extra.output->gpu_data=nullptr;
-    if (extra.input->what_gpu!=PF_GPU_Framework_CUDA) return;
+    auto framework=extra.input->what_gpu;
+    if (framework!=PF_GPU_Framework_CUDA && framework!=PF_GPU_Framework_OPENCL) return;
     Suite<PF_GPUDeviceSuite1> api(in.pica_basicP,kPFGPUDeviceSuite,kPFGPUDeviceSuiteVersion1,true);
     if (!api) return;
     try {
         PF_GPUDeviceInfo info{};
         SAE_CHECK(api->GetDeviceInfo(in.effect_ref,extra.input->device_index,&info));
+        if (info.device_framework!=framework || !info.compatibleB) return;
         auto handle=std::make_unique<Device>();
-        handle->key={in.pica_basicP,extra.input->device_index,info.contextPV};
+        handle->key={in.pica_basicP,extra.input->device_index,info.contextPV,framework,info.devicePV};
         std::lock_guard guard(devicesMutex);
-        auto& cached=devices[handle->key];
-        if (info.contextPV) handle->cuda=cached.lock();
-        if (!handle->cuda) {
-            handle->cuda=std::make_shared<gpu::Cuda>(gpu::Cuda::defaultBudget,info.contextPV);
-            cached=handle->cuda;
+        auto cached=devices.find(handle->key);
+        if (cached!=devices.end()) handle->renderer=cached->second.lock();
+        if (!handle->renderer) {
+            switch (framework) {
+#ifdef SAE_CUDA_ENABLED
+            case PF_GPU_Framework_CUDA:
+                handle->renderer=std::make_shared<gpu::Cuda>(gpu::Renderer::defaultBudget,info.contextPV);
+                break;
+#endif
+#ifdef SAE_OPENCL_ENABLED
+            case PF_GPU_Framework_OPENCL:
+                if (!info.contextPV || !info.devicePV || !info.command_queuePV) return;
+                handle->renderer=gpu::makeOpenCL(info.contextPV,info.devicePV);
+                break;
+#endif
+            default: return;
+            }
+            if (info.contextPV) devices[handle->key]=handle->renderer;
         }
         extra.output->gpu_data=handle.release();
         out.out_flags2=PF_OutFlag2_SUPPORTS_GPU_RENDER_F32;
@@ -64,16 +79,16 @@ void gpuSetdown(PF_InData& in,PF_GPUDeviceSetdownExtra& extra) {
     HostMemory memory(in,extra.input->device_index);
     {
         std::lock_guard guard(devicesMutex);
-        if (handle->cuda.use_count()>1) {handle.reset();return;}
-        if (std::get<2>(handle->key)) devices.erase(handle->key);
+        if (handle->renderer.use_count()>1) {handle.reset();return;}
+        devices.erase(handle->key);
     }
-    handle->cuda->purge(memory);
+    handle->renderer->purge(memory);
 }
 
 void gpuRender(PF_InData& in,PF_SmartRenderExtra& extra) {
     auto& f=*static_cast<Frame*>(extra.input->pre_render_data);
     auto* handle=static_cast<const Device*>(extra.input->gpu_data);
-    auto* device=handle?handle->cuda.get():nullptr;
+    auto* device=handle?handle->renderer.get():nullptr;
     if (!device) throw std::runtime_error(tr("没有可用的 GPU 上下文","No GPU context"));
     Suite<PF_WorldSuite2> worlds(in.pica_basicP,kPFWorldSuite,kPFWorldSuiteVersion2);
     HostMemory memory(in,extra.input->device_index);

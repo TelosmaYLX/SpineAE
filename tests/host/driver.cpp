@@ -1654,8 +1654,12 @@ struct Run {
                 return;
             }
             trace(script("var t=app.availableGPUAccelTypes||[];"
-                         "for(var z=0;z<t.length;z++)if(t[z]===GpuAccelType.CUDA)app.project.gpuAccelType=GpuAccelType.CUDA;"
-                         "$.global.spineQaRenderer=app.project.gpuAccelType;return 'Mercury '+app.project.gpuAccelType;"));
+                         "if($.getenv('SAE_QA_OPENCL')=='1')app.project.gpuAccelType=GpuAccelType.OPENCL;"
+                         "else for(var z=0;z<t.length;z++)if(t[z]===GpuAccelType.CUDA)app.project.gpuAccelType=GpuAccelType.CUDA;"
+                         "var r=app.project.gpuAccelType;$.global.spineQaRenderer=r;"
+                         "if(r===GpuAccelType.OPENCL)return 'Mercury OpenCL '+r;"
+                         "if(r===GpuAccelType.CUDA)return 'Mercury CUDA '+r;"
+                         "return 'Mercury Software '+r;"));
             trace(script("var w=app.findMenuCommandId('SpineAE'),i=app.findMenuCommandId('导入 Spine 动画');"
                          "if(!i)i=app.findMenuCommandId('Import Spine Animation');if(!w||!i)throw Error('Spine menu '+w+' '+i); app.executeCommand(w);return 'menus '+w+' '+i;"));
             Suite<AEGP_PanelSuite1> panels(basic,kAEGPPanelSuite,kAEGPPanelSuiteVersion1);

@@ -680,6 +680,8 @@ def run_driver(folder,out,scene):
     print(data, flush=True)
     if "PASS" not in data or (scene not in ("open","collected","playback-open") and "播放速度" not in data and "Playback Speed" not in data) or code != 0:
         raise RuntimeError("Smoke test failed")
+    if env.get("SAE_QA_OPENCL")=="1" and scene not in ("open","collected","playback-open") and "Mercury OpenCL" not in data:
+        raise RuntimeError("Expected Mercury OpenCL")
 
 
 if __name__ == "__main__":

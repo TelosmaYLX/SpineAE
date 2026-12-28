@@ -64,7 +64,7 @@ def inspect(path,module):
 
 
 for path in (ROOT/"src").rglob("*"):
-    if path.suffix not in {".cpp",".h",".cu",".r"}:
+    if path.suffix not in {".cpp",".h",".cu",".cl",".r"}:
         continue
     parts=path.relative_to(ROOT/"src").parts
     module="/".join(parts[:2]) if parts[0]=="ae" else parts[0]

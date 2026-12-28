@@ -6,7 +6,7 @@
 
 [![Platform](https://img.shields.io/badge/Platform-Windows%20x64-0078D6?logo=windows&logoColor=white)](#requirements)
 [![Spine](https://img.shields.io/badge/Spine-3.5%20--%205.0-FF6F00)](#supported-spine-versions)
-[![Renderer](https://img.shields.io/badge/Renderer-CPU%20%2B%20CUDA-76B900?logo=nvidia&logoColor=white)](#key-features)
+[![Renderer](https://img.shields.io/badge/Renderer-CPU%20%2B%20CUDA%20%2B%20OpenCL-3572A5)](#key-features)
 [![License](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 
 [简体中文](README.md) | **English**
@@ -17,7 +17,7 @@
 
 ---
 
-**SpineAE** is a native Windows x64 single-file plugin (`SpineAE.aex`) for Adobe After Effects that bundles an **AEIO footage importer**, a **CPU/CUDA rendering effect**, and a **native dockable console panel**. It statically links the official Spine runtimes across nine version lines (**3.5 through 5.0**), detects the skeleton version automatically from file headers, and supports mixing different Spine versions (`.json`, `.skel`, `.bytes`) within the same composition.
+**SpineAE** is a native Windows x64 single-file plugin (`SpineAE.aex`) for Adobe After Effects that bundles an **AEIO footage importer**, a **CPU, CUDA and OpenCL rendering effect**, and a **native dockable console panel**. It statically links the official Spine runtimes across nine version lines (**3.5 through 5.0**), detects the skeleton version automatically from file headers, and supports mixing different Spine versions (`.json`, `.skel`, `.bytes`) within the same composition.
 
 ---
 
@@ -29,7 +29,7 @@
 - **Baking & Keyframe Reduction**: Bake bones and point attachments to standard AE Nulls (with 3D and arbitrary parent-chain coordinate conversion), or bake path/clipping attachments to AE Shape Layers or Masks. Supports AE Work Area scoping and automatic redundant keyframe reduction.
 - **Draw-Order Layer Splitting & Slot Texture Replacement**: Dynamically split characters by draw depth or extract non-adjacent slots into fixed layers. Replace textures on up to 8 slots per master layer using **Inherit Mesh**, **Free**, or **Adaptive Mesh** modes with independent keyframeable transforms.
 - **Physics Simulation & Layer Motion Inertia**: Full Spine 4.2+ physics support, continuous physics across hard cuts, AE layer/parent/expression motion inertia, keyframeable additive wind & gravity, and warmup pre-roll.
-- **High-Fidelity Rendering & Color Management**: Unified rasterization across multi-threaded CPU and native CUDA backends, 8/16/32-bit float support, Multi-Frame Rendering (MFR), per-region trilinear mipmaps, ICC & OpenColorIO (OCIO) working spaces, Spine 5.0 blend modes & nested combine groups, and loop frame caching.
+- **High-Fidelity Rendering & Color Management**: Unified rasterization across multi-threaded CPU, CUDA and OpenCL backends, 8/16/32-bit float support, Multi-Frame Rendering (MFR), per-region trilinear mipmaps, ICC & OpenColorIO (OCIO) working spaces, Spine 5.0 blend modes & nested combine groups, and loop frame caching.
 - **Production & Render Farm Ready**: Native AE **Collect Files** integration, project-wide asset audit & batch relink, lossless reload/replace with interactive conflict mapping, event markers & audio layer arrangement, and headless `aerender` support.
 - **Bilingual UI & DPI Scaling**: Switch between English and Simplified Chinese with 80%–150% UI scaling.
 
@@ -50,7 +50,7 @@
 
 - **OS**: Windows 10 / 11 (x64)
 - **Host**: Adobe After Effects (Windows x64; developed and verified against AE 2027 with frozen-suite backwards compatibility)
-- **GPU (Optional)**: CUDA-capable NVIDIA GPU for hardware acceleration; automatically falls back to multi-threaded CPU rendering
+- **GPU acceleration is optional.** SpineAE follows the [Mercury setting](https://helpx.adobe.com/after-effects/desktop/get-started/technical-requirements/basics-gpu-after-effects.html) under Project Settings → Video Rendering and Effects. Select CUDA on NVIDIA or OpenCL on compatible AMD and Intel GPUs. Software Only and failed device setup use the multi-threaded CPU renderer.
 
 ---
 
@@ -126,7 +126,8 @@ This populates the git-ignored read-only folders `SpineOfficialRuntime/<version>
   ```powershell
   python -m pip install --no-deps --require-hashes -r tools/cuda-requirements.txt --target build/cuda
   ```
-- To build CPU-only, pass `-DSAE_CUDA=OFF` when configuring CMake.
+- Both CUDA and OpenCL are enabled by default. CMake fetches the Khronos headers. The plugin loads the system OpenCL driver only when AE supplies an OpenCL device. No separate OpenCL SDK is required.
+- Pass `-DSAE_CUDA=OFF` for OpenCL and CPU. For CPU only, also pass `-DSAE_OPENCL=OFF`.
 
 ### 4. Build & Test
 
@@ -166,7 +167,7 @@ SpineAE/
 │   ├── time/             # Speed curve integration, multi-track timeline & event evaluation
 │   ├── runtime/          # Symbol-isolated static adapters for Spine 3.5–5.0
 │   ├── engine/           # Version routing, read-only asset cache, concurrent evaluation & geometry
-│   ├── render/           # Unified triangle rasterizer (multi-threaded CPU + CUDA backend)
+│   ├── render/           # Unified triangle rasterizer (multi-threaded CPU, CUDA, OpenCL)
 │   └── ae/
 │       ├── model/        # Parameter table, name-based bindings & panel state (no AE SDK)
 │       ├── shared/       # AE suite wrappers, text encoding & memory handle helpers

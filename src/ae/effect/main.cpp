@@ -8,7 +8,7 @@ namespace {
 constexpr PF_OutFlags flags=PF_OutFlag_CUSTOM_UI|PF_OutFlag_WIDE_TIME_INPUT|PF_OutFlag_NON_PARAM_VARY|PF_OutFlag_I_EXPAND_BUFFER|
     PF_OutFlag_DEEP_COLOR_AWARE|PF_OutFlag_SEND_UPDATE_PARAMS_UI|PF_OutFlag_I_USE_SHUTTER_ANGLE;
 constexpr PF_OutFlags2 flags2=
-#ifdef SAE_CUDA_ENABLED
+#ifdef SAE_GPU_ENABLED
     PF_OutFlag2_SUPPORTS_GPU_RENDER_F32|
 #endif
     PF_OutFlag2_PARAM_GROUP_START_COLLAPSED_FLAG|PF_OutFlag2_REVEALS_ZERO_ALPHA|
@@ -48,7 +48,7 @@ static PF_Err dispatch(bool view,PF_Cmd cmd,PF_InData* in,PF_OutData* out,PF_Par
                 purgeSources();
             }
             break;
-#ifdef SAE_CUDA_ENABLED
+#ifdef SAE_GPU_ENABLED
         case PF_Cmd_GPU_DEVICE_SETUP:
             effect::gpuSetup(*in,*out,*static_cast<PF_GPUDeviceSetupExtra*>(extra));break;
         case PF_Cmd_GPU_DEVICE_SETDOWN:
