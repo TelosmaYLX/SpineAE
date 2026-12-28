@@ -33,9 +33,7 @@ public:
     SAE_CUDA_FN(eventCreate,cuEventCreate);
     SAE_CUDA_FN(eventDestroy,cuEventDestroy_v2);
     SAE_CUDA_FN(record,cuEventRecord);
-    SAE_CUDA_FN(query,cuEventQuery);
     SAE_CUDA_FN(wait,cuEventSynchronize);
-    SAE_CUDA_FN(depend,cuStreamWaitEvent);
     SAE_CUDA_FN(uploadAsync,cuMemcpyHtoDAsync_v2);
     SAE_CUDA_FN(pin,cuMemAllocHost_v2);
     SAE_CUDA_FN(unpin,cuMemFreeHost);

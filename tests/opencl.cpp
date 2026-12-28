@@ -229,7 +229,8 @@ void unorderedAccess(Context& ctx,cl_device_id device) {
         ordered=false;
         return driver.EnqueueNDRangeKernel(q,k,n,offset,global,local,count,deps,done);
     };
-    api.EnqueueCopyBufferRect=[](auto q,auto a,auto b,auto src,auto dst,auto region,auto s,auto x,auto d,auto y,auto count,auto deps,auto done) {
+    api.EnqueueCopyBufferRect=[](auto q,auto a,auto b,auto src,auto dst,auto region,
+                                 auto s,auto x,auto d,auto y,auto count,auto deps,auto done) {
         CHECK(ordered || (count==1 && deps));
         return driver.EnqueueCopyBufferRect(q,a,b,src,dst,region,s,x,d,y,count,deps,done);
     };
@@ -256,7 +257,7 @@ void recovery(Context& ctx,cl_device_id device) {
     // Report failures on completed commands without exhausting the real GPU.
     static const cl::Api driver;
     static bool fail;
-    static int waits,finishes;
+    static int waits,finishes,writebacks;
     cl::Api api;
     api.WaitForEvents=[](auto... args) {
         ++waits;
@@ -269,6 +270,10 @@ void recovery(Context& ctx,cl_device_id device) {
         ++finishes;
         return driver.Finish(q);
     };
+    api.EnqueueWriteBufferRect=[](auto... args) {
+        ++writebacks;
+        return driver.EnqueueWriteBufferRect(args...);
+    };
     auto renderer=cl::makeRenderer(std::move(api),ctx.ctx,device,16);
     Plan plan(1,1);
     plan.bin();
@@ -276,7 +281,7 @@ void recovery(Context& ctx,cl_device_id device) {
     auto dst=ctx.allocate(16);
     auto render=[&] { renderer->render(ctx,plan,{},dst,16,ctx.queue,&key); };
     auto restore=[&] { return renderer->restore(key,dst,16,ctx.queue); };
-    waits=finishes=0;
+    waits=finishes=writebacks=0;
     render();
     CHECK(waits==1 && finishes==0);
     fail=true;
@@ -285,7 +290,7 @@ void recovery(Context& ctx,cl_device_id device) {
     CHECK(!restore());
     render();
     CHECK(restore() && renderer->metrics().frameBytes==16);
-    CHECK(waits==4 && finishes==0);
+    CHECK(waits==4 && finishes==0 && writebacks==0);
 
     // The same call must handle the failure, even without a subsequent draw.
     renderer->purge(ctx);
@@ -294,11 +299,11 @@ void recovery(Context& ctx,cl_device_id device) {
     fail=true;
     render();
     ctx.download(&pixel,dst,16);
-    CHECK(!fail && pixel.a==0 && ctx.blocks.size()==1);
+    CHECK(!fail && writebacks==1 && pixel.a==0 && ctx.blocks.size()==1);
     CHECK(!restore() && renderer->metrics().scratchBytes==0);
     fail=true;
     renderer->render(ctx,plan,{},dst,16,ctx.queue);
-    CHECK(!fail && ctx.blocks.size()==1);
+    CHECK(!fail && writebacks==2 && ctx.blocks.size()==1);
     render();
     CHECK(restore());
     renderer->purge(ctx);

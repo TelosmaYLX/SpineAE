@@ -249,6 +249,43 @@ void cachedFrame(Context& ctx) {
     ctx.release(padded);
     CHECK(ctx.blocks.empty());
 }
+void completion(Context& ctx) {
+    auto enqueue=reinterpret_cast<decltype(&cuLaunchHostFunc)>(
+        GetProcAddress(GetModuleHandleW(L"nvcuda.dll"),"cuLaunchHostFunc"));
+    CHECK(enqueue);
+    CUstream stream;
+    CUDA_CHECK(ctx.api.streamCreate(&stream,CU_STREAM_NON_BLOCKING));
+    Cuda renderer(16,ctx.ctx);
+    Plan plan(1,1);
+    plan.bin();
+    FrameKey key{{1},0,0,1,1};
+    auto dst=ctx.allocate(16);
+    // Warm up the allocations before holding the stream behind a host task.
+    renderer.render(ctx,plan,{},dst,16,stream,&key);
+    CUDA_CHECK(ctx.api.sync(stream));
+    auto stalled=[&](auto work) {
+        std::promise<void> release;
+        auto gate=release.get_future();
+        CUDA_CHECK(enqueue(stream,[](void* p) {static_cast<std::future<void>*>(p)->wait();},&gate));
+        auto job=std::async(std::launch::async,work);
+        auto pending=job.wait_for(std::chrono::milliseconds(100));
+        release.set_value();
+        job.get();
+        CUDA_CHECK(ctx.api.sync(stream));
+        CHECK(pending==std::future_status::timeout);
+    };
+    stalled([&] {renderer.render(ctx,plan,{},dst,16,stream);});
+    stalled([&] {CHECK(renderer.restore(key,dst,16,stream));});
+    auto next=key;
+    ++next.x;
+    stalled([&] {renderer.render(ctx,plan,{},dst,16,stream,&next);});
+    CHECK(!renderer.restore(key,dst,16,stream));
+    CHECK(renderer.restore(next,dst,16,stream));
+    renderer.purge(ctx);
+    ctx.release(dst);
+    CUDA_CHECK(ctx.api.streamDestroy(stream));
+    CHECK(ctx.blocks.empty());
+}
 void concurrent(Context& ctx) {
     auto source=std::make_shared<Source>(fixture());
     auto player=source->checkout();
@@ -270,13 +307,11 @@ void concurrent(Context& ctx) {
         FrameKey key{{uint32_t(i)},0,0,w,h};
         for (int j=0;j<6;++j) {
             device.render(ctx,plan,source->asset(),dst,stride,queue,&key);
-            CUDA_CHECK(ctx.api.sync(queue));
             CUDA_CHECK(ctx.api.download(actual.data(),CUdeviceptr(dst),actual.size()));
             if (!j) expected=actual;
             else CHECK(expected==actual);
         }
         CHECK(device.restore(key,dst,stride,queue));
-        CUDA_CHECK(ctx.api.sync(queue));
         CUDA_CHECK(ctx.api.download(actual.data(),CUdeviceptr(dst),actual.size()));
         CHECK(expected==actual);
         ctx.release(dst);
@@ -326,6 +361,7 @@ int wmain(int argc,wchar_t** argv) {
         blends(*ctx,device);
         streamed(*ctx);
         cachedFrame(*ctx);
+        completion(*ctx);
         concurrent(*ctx);
         if (argc>1) exercise(argv[1],*ctx,argc>2);
     });

@@ -6,7 +6,6 @@
 #include <cmath>
 #include <cstring>
 #include <list>
-#include <mutex>
 #include <unordered_map>
 
 namespace sae::gpu {
@@ -48,7 +47,11 @@ struct Cuda::State {
         for (int n:key) h=(h^unsigned(n))*1099511628211ull;
         return h;
     }
-    struct Image { FrameKey key; Buffer pixels; CUevent used; uint64_t touched; };
+    struct Image : CachedImage {
+        using CachedImage::CachedImage;
+        CUevent restored=nullptr;
+        uint64_t touched=0;
+    };
     std::list<Image> images;
     struct Miss { FrameKey key; uint64_t at; };
     std::array<Miss,1024> misses{};
@@ -58,7 +61,7 @@ struct Cuda::State {
     unsigned budgetChecks=0,frameBudgetChecks=0;
     struct Lane {
         std::mutex mutex;
-        std::vector<const Resident*> textures,previous;
+        std::vector<const Resident*> textures;
         CUevent done=nullptr;
         Buffer scratch;
         void* staging=nullptr;
@@ -91,12 +94,12 @@ struct Cuda::State {
         if (context) api.pop(&context);
     }
 
-    void dropImage(Memory& mem) noexcept {
-        auto& pixels=images.back().pixels;
-        api.wait(images.back().used);
-        api.eventDestroy(images.back().used);
-        stats.frameBytes-=pixels.size;
-        pixels.reset(mem);
+    void dropImage(Memory& mem,std::unique_lock<std::mutex> use) noexcept {
+        auto& image=images.back();
+        if (image.restored) api.eventDestroy(image.restored);
+        stats.frameBytes-=image.pixels.size;
+        image.pixels.reset(mem);
+        use.unlock();
         images.pop_back();
     }
     void copy(const FrameKey& key,void* src,int from,void* dst,int to,CUstream stream) {
@@ -113,12 +116,11 @@ struct Cuda::State {
         if (api.memoryInfo(&free,&total)==CUDA_SUCCESS)
             frameLimit=std::max(budget,std::min<size_t>({total/6,(free+stats.frameBytes)/4,2ull<<30}));
     }
-    void remember(Memory& mem,const FrameKey& key,void* dst,int stride,CUstream stream,bool split) {
+    Image* reserveImage(Memory& mem,const FrameKey& key,bool split,std::unique_lock<std::mutex>& use) {
         updateFrameLimit();
-        int pitch=key.width*16;
-        size_t bytes=size_t(pitch)*key.height;
-        if (bytes>frameLimit) return;
-        for (auto& image:images) if (image.key==key) return;
+        size_t bytes=size_t(key.width)*16*key.height;
+        if (bytes>frameLimit) return nullptr;
+        for (auto& image:images) if (image.key==key) return image.beginWrite(key,use)?&image:nullptr;
         auto full=[&]{return stats.frameBytes+bytes>frameLimit || images.size()>=misses.size();};
         // A loop or multi-layer scan larger than VRAM must not flush the entire
         // cache every lap. Only displace images unused since this key's prior miss.
@@ -128,47 +130,31 @@ struct Cuda::State {
             misses[cursor++%misses.size()]={key,++clock};
             size_t freed=0;
             for (auto it=images.rbegin();it!=images.rend();++it) {
-                if (it->touched>previous) return;
+                if (it->touched>previous) return nullptr;
                 freed+=it->pixels.size;
                 if (stats.frameBytes+bytes<=frameLimit+freed && images.size()<misses.size()) break;
             }
         }
         while (!images.empty() && full()) {
-            // UHD playback can retire a frame on every launch. Reuse a
-            // fitting buffer on the device queue, without a host wait.
+            // Never stall a draw for an optional cache allocation.
             auto last=std::prev(images.end());
+            if (!last->beginWrite(key,use)) return nullptr;
             if (last->pixels.size>=bytes && last->pixels.size-bytes<=bytes/4) {
-                CUDA_CHECK(api.depend(stream,last->used,0));
-                try {
-                    copy(key,dst,stride,last->pixels.data,pitch,stream);
-                    CUDA_CHECK(api.record(last->used,stream));
-                } catch (...) { api.sync(stream);dropImage(mem);throw; }
-                last->key=key;
                 last->touched=++clock;
                 images.splice(images.begin(),images,last);
-                return;
+                return &*last;
             }
-            dropImage(mem);
+            dropImage(mem,std::move(use));
         }
-        // Cache allocation is optional. Never fail an already rendered frame
-        // because AE declined another device allocation.
-        Buffer pixels;
-        CUevent used=nullptr;
         try {
-            pixels.reserve(mem,bytes);
-            CUDA_CHECK(api.eventCreate(&used,CU_EVENT_DISABLE_TIMING));
-            copy(key,dst,stride,pixels.data,pitch,stream);
-            CUDA_CHECK(api.record(used,stream));
-            images.push_front({key,pixels,used,++clock});
+            auto& image=images.emplace_front(mem,bytes,key);
+            image.touched=++clock;
             stats.frameBytes+=bytes;
+            use=std::unique_lock(image.mutex);
+            return &image;
         } catch (const std::bad_alloc&) {
-            if (used) { api.sync(stream); api.eventDestroy(used); }
-            pixels.reset(mem);
             frameLimit=budget;
-        } catch (...) {
-            if (used) { api.sync(stream); api.eventDestroy(used); }
-            pixels.reset(mem);
-            throw;
+            return nullptr;
         }
     }
 
@@ -181,12 +167,9 @@ struct Cuda::State {
             --it;
         } while (std::find(pinned.begin(),pinned.end(),&*it)!=pinned.end());
         for (auto& lane:lanes) {
-            auto uses=[&](const auto& list){return std::find(list.begin(),list.end(),&*it)!=list.end();};
-            if (!uses(lane.textures) && !uses(lane.previous)) continue;
-            // Queue the dependency before allowing reuse of this lane's event.
+            if (std::find(lane.textures.begin(),lane.textures.end(),&*it)==lane.textures.end()) continue;
             std::lock_guard guard(lane.mutex);
-            CUDA_CHECK(api.depend(uploads,lane.done,0));
-            lane.textures.clear();lane.previous.clear();
+            lane.textures.clear();
         }
         auto range=index.equal_range(hash(it->keys.front()));
         for (auto i=range.first;i!=range.second;++i) if (i->second==it) {index.erase(i);break;}
@@ -195,10 +178,8 @@ struct Cuda::State {
         textures.erase(it);
         ++stats.evictions;
         lock.unlock();
-        auto status=api.sync(uploads);
         buffer.reset(mem);
         lock.lock();
-        CUDA_CHECK(status);
         return true;
     }
     // Let large devices retain sequence attachments across a loop. Keep the
@@ -316,9 +297,10 @@ struct Cuda::State {
             pages.insert(pages.end(),used[i]->pages.begin(),used[i]->pages.end());
         }
         pages.insert(pages.end(),external.begin(),external.end());
+        std::unique_lock<std::mutex> guard;
         auto it=std::find_if(lanes.begin(),lanes.end(),[&](Lane& lane){
-            std::unique_lock guard(lane.mutex,std::try_to_lock);
-            return guard && api.query(lane.done)==CUDA_SUCCESS;
+            guard=std::unique_lock(lane.mutex,std::try_to_lock);
+            return guard.owns_lock();
         });
         if (it==lanes.end() && lanes.size()<8) {
             CUevent done=nullptr;
@@ -331,12 +313,10 @@ struct Cuda::State {
         if (it==lanes.end()) it=lanes.begin();
         lanes.splice(lanes.end(),lanes,it);
         auto& lane=lanes.back();
-        std::unique_lock guard(lane.mutex);
-        lane.previous=std::move(lane.textures);
+        if (!guard) guard=std::unique_lock(lane.mutex);
         lane.textures=std::move(used);
-        lock.unlock();
+        if (!key) lock.unlock();
         if (cold) cold.unlock();
-        CUDA_CHECK(api.wait(lane.done));
         auto& scratch=lane.scratch;
         auto& packet=lane.packet;
         auto d=packet.prepare(plan,bindings,pages,stride);
@@ -347,6 +327,10 @@ struct Cuda::State {
             auto status=api.pin(&lane.staging,scratch.size);
             if (status!=CUDA_SUCCESS) { scratch.reset(mem);check(status,"cuMemAllocHost"); }
         }
+        // Give the required scratch space priority over the optional cache.
+        std::unique_lock<std::mutex> imageUse;
+        auto* image=key?reserveImage(mem,*key,plan.settings.sliced(),imageUse):nullptr;
+        if (key) lock.unlock();
         auto p=static_cast<unsigned char*>(scratch.data);
         std::memcpy(lane.staging,packet.bytes.data(),packet.bytes.size());
         raster::Scene scene{reinterpret_cast<Triangle*>(p+d.triangles),reinterpret_cast<Material*>(p+d.materials),
@@ -358,17 +342,19 @@ struct Cuda::State {
         CUDA_CHECK(api.uploadAsync(CUdeviceptr(p),lane.staging,packet.bytes.size(),stream));
         try {
             CUDA_CHECK(api.launch(d.grouped?grouped:plain,d.columns,plan.rows,1,d.tileSize,d.tileSize,1,0,stream,args,nullptr));
+            if (image) copy(*key,dst,stride,image->pixels.data,key->width*16,stream);
             CUDA_CHECK(api.record(lane.done,stream));
-        } catch (...) { api.sync(stream);throw; }
-        if (scratch.size>(64ull<<20)) {
             CUDA_CHECK(api.wait(lane.done));
-            lane.clear(api,mem);
+        } catch (...) { api.sync(stream);throw; }
+        if (image) {
+            image->valid=true;
+            imageUse.unlock();
         }
+        if (scratch.size>(64ull<<20)) lane.clear(api,mem);
         // Never take the cache lock while holding a lane. Eviction waits only
         // for lanes that still reference the retired texture.
         guard.unlock();
         lock.lock();
-        if (key) remember(mem,*key,dst,stride,stream,plan.settings.sliced());
         if (stats.textureBytes>textureLimit || textures.size()>1024) {
             lock.unlock();cold.lock();lock.lock();
             while (stats.textureBytes>textureLimit || textures.size()>1024)
@@ -380,18 +366,26 @@ struct Cuda::State {
 Cuda::Cuda(size_t bytes,void* context) : state(std::make_unique<State>(bytes,context)) {}
 Cuda::~Cuda()=default;
 bool Cuda::restore(const FrameKey& key,void* dst,int stride,void* stream) {
-    std::lock_guard lock(state->mutex);
+    std::unique_lock lock(state->mutex);
     auto& images=state->images;
     auto it=std::find_if(images.begin(),images.end(),[&](auto& i){return i.key==key;});
     if (it==images.end() || !dst || stride<key.width*16) return false;
+    auto& image=*it;
+    std::unique_lock use(image.mutex);
+    if (!image.valid) return false;
+    image.touched=++state->clock;
+    images.splice(images.begin(),images,it);
+    lock.unlock();
     Current current(state->api,state->context);
     auto queue=static_cast<CUstream>(stream);
-    CUDA_CHECK(state->api.depend(queue,it->used,0));
-    state->copy(key,it->pixels.data,key.width*16,dst,stride,queue);
-    auto status=state->api.record(it->used,queue);
-    if (status!=CUDA_SUCCESS) { state->api.sync(queue); check(status,"cuEventRecord"); }
-    it->touched=++state->clock;
-    images.splice(images.begin(),images,it);
+    if (!image.restored) CUDA_CHECK(state->api.eventCreate(&image.restored,CU_EVENT_DISABLE_TIMING));
+    state->copy(key,image.pixels.data,key.width*16,dst,stride,queue);
+    try {
+        CUDA_CHECK(state->api.record(image.restored,queue));
+        CUDA_CHECK(state->api.wait(image.restored));
+    } catch (...) { image.valid=false;state->api.sync(queue);throw; }
+    use.unlock();
+    lock.lock();
     ++state->stats.hits;
     return true;
 }
@@ -432,10 +426,9 @@ void Cuda::purge(Memory& mem) noexcept {
     std::lock_guard lock(state->mutex);
     auto context=state->context;
     if (context && state->api.push(context)!=CUDA_SUCCESS) return;
-    while (!state->images.empty()) state->dropImage(mem);
+    while (!state->images.empty()) state->dropImage(mem,std::unique_lock(state->images.back().mutex));
     for (auto& lane:state->lanes) {
         std::lock_guard guard(lane.mutex);
-        state->api.wait(lane.done);
         state->api.eventDestroy(lane.done);
         lane.clear(state->api,mem);
     }

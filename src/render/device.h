@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstring>
+#include <mutex>
 #include <stdexcept>
 
 namespace sae::gpu {
@@ -25,6 +26,23 @@ struct Buffer {
         catch (const std::bad_alloc&) { throw DeviceFull(); }
         if (!data) throw DeviceFull();
         size=bytes;
+    }
+};
+// The device lock protects the LRU and keys. Keep the image locked through
+// its GPU operation and mark it valid only once the write has succeeded.
+struct CachedImage {
+    std::mutex mutex;
+    FrameKey key;
+    Buffer pixels;
+    bool valid=false;
+    CachedImage(Memory& mem,size_t bytes,const FrameKey& k):key(k) { pixels.reserve(mem,bytes); }
+    bool beginWrite(const FrameKey& next,std::unique_lock<std::mutex>& use) {
+        use=std::unique_lock(mutex,std::try_to_lock);
+        if (!use) return false;
+        if (valid && key==next) { use.unlock();return false; }
+        valid=false;
+        key=next;
+        return true;
     }
 };
 struct Levels {

@@ -2,7 +2,6 @@
 #include "api.h"
 #include "raster.cl.inc"
 #include <list>
-#include <mutex>
 
 namespace sae::gpu {
 namespace {
@@ -16,12 +15,6 @@ struct Atlas {
     std::vector<PageView> pages;
     std::vector<cl_ulong> offsets;
     Buffer pixels;
-};
-struct Image {
-    std::mutex mutex;
-    FrameKey key{};
-    Buffer pixels;
-    bool valid=false;
 };
 struct Lane {
     std::mutex mutex;
@@ -39,7 +32,7 @@ class OpenCL final : public Renderer {
     // actually used by a frame locked while the GPU works.
     mutable std::mutex mutex;
     std::list<Atlas> atlases;
-    std::list<Image> images;
+    std::list<CachedImage> images;
     std::array<Lane,8> lanes;
     size_t cursor=0;
     Metrics stats;
@@ -142,7 +135,7 @@ class OpenCL final : public Renderer {
         return entry;
     }
 
-    cl_int copy(cl_command_queue q,Image& image,void* src,int from,void* dst,int to,
+    cl_int copy(cl_command_queue q,CachedImage& image,void* src,int from,void* dst,int to,
                 cl_event dependency,cl_event* result) {
         const auto& key=image.key;
         const size_t origin[3]={},region[3]={size_t(key.width)*16,size_t(key.height),1};
@@ -151,31 +144,21 @@ class OpenCL final : public Renderer {
     }
     // Reserve space before dispatch so the optional cache write can share
     // the draw's single host wait. Never publish a failed frame.
-    Image* reserveImage(Memory& mem,const FrameKey& key,std::unique_lock<std::mutex>& use) {
+    CachedImage* reserveImage(Memory& mem,const FrameKey& key,std::unique_lock<std::mutex>& use) {
         size_t bytes=size_t(key.width)*16*key.height;
         if (bytes>budget) return nullptr;
-        for (auto& image:images) if (image.key==key) {
-            use=std::unique_lock(image.mutex,std::try_to_lock);
-            if (use && image.valid) use.unlock();
-            return use?&image:nullptr;
-        }
+        for (auto& image:images) if (image.key==key) return image.beginWrite(key,use)?&image:nullptr;
         while (stats.frameBytes+bytes>budget || images.size()>=1024) {
             auto last=std::prev(images.end());
-            use=std::unique_lock(last->mutex,std::try_to_lock);
-            if (!use) return nullptr;
+            if (!last->beginWrite(key,use)) return nullptr;
             if (last->pixels.size==bytes) {
-                last->key=key;
-                last->valid=false;
                 images.splice(images.begin(),images,last);
                 return &*last;
             }
             dropImage(mem,std::move(use));
         }
         try {
-            auto& image=images.emplace_front();
-            image.key=key;
-            try { image.pixels.reserve(mem,bytes); }
-            catch (...) { images.pop_front();throw; }
+            auto& image=images.emplace_front(mem,bytes,key);
             stats.frameBytes+=bytes;
             use=std::unique_lock(image.mutex);
             return &image;
@@ -297,17 +280,18 @@ public:
         if (!queue || !dst || stride<key.width*16) return false;
         std::unique_lock lock(mutex);
         for (auto i=images.begin();i!=images.end();++i) if (i->key==key) {
-            std::unique_lock use(i->mutex);
-            if (!i->valid) return false;
+            auto& image=*i;
+            std::unique_lock use(image.mutex);
+            if (!image.valid) return false;
             images.splice(images.begin(),images,i);
             lock.unlock();
             auto q=static_cast<cl_command_queue>(queue);
             try {
                 if (unordered(q)) barrier(q);
                 cl_event done=nullptr;
-                SAE_CL_CHECK(copy(q,*i,i->pixels.data,key.width*16,dst,stride,nullptr,&done));
+                SAE_CL_CHECK(copy(q,image,image.pixels.data,key.width*16,dst,stride,nullptr,&done));
                 SAE_CL_CHECK(wait(q,1,&done));
-            } catch (const cl::Error&) { i->valid=false;return false; }
+            } catch (const cl::Error&) { image.valid=false;return false; }
             use.unlock();
             lock.lock();
             ++stats.hits;

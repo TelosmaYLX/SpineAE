@@ -26,6 +26,8 @@ struct Metrics {
 struct Renderer {
     static constexpr size_t defaultBudget=384ull<<20;
     virtual ~Renderer()=default;
+    // A cache hit or successful render completes the GPU output before
+    // returning it to the host. On a miss the caller must redraw the frame.
     virtual bool restore(const FrameKey&,void* deviceBgra,int stride,void* queue)=0;
     virtual void render(Memory&,const Plan&,const Asset&,void* deviceBgra,int stride,void* queue,
                         const FrameKey* key=nullptr,const std::vector<PageView>& external={})=0;
