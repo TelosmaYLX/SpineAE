@@ -18,23 +18,25 @@ struct Atlas {
     Buffer pixels;
 };
 struct Image {
-    FrameKey key;
+    std::mutex mutex;
+    FrameKey key{};
     Buffer pixels;
-    cl_event used=nullptr;
+    bool valid=false;
 };
 struct Lane {
+    std::mutex mutex;
     Packet packet;
     Buffer scratch;
     const Atlas* atlas=nullptr;
-    cl_event done=nullptr;
+    std::vector<cl_event> events;
 };
 
 class OpenCL final : public Renderer {
     cl::Api api;
     cl_kernel plain,grouped;
     size_t budget;
-    // Protect cache updates and the kernel argument/dispatch pair. Queued
-    // work continues after submission, including on other AE render threads.
+    // Lock the device first, then the lane and image. Keep only the resources
+    // actually used by a frame locked while the GPU works.
     mutable std::mutex mutex;
     std::list<Atlas> atlases;
     std::list<Image> images;
@@ -52,35 +54,25 @@ class OpenCL final : public Renderer {
     void barrier(cl_command_queue q) const {
         SAE_CL_CHECK(api.EnqueueBarrierWithWaitList(q,0,nullptr,nullptr));
     }
-    cl_int executionStatus(cl_event event) const {
-        cl_int state;
-        SAE_CL_CHECK(api.GetEventInfo(event,CL_EVENT_COMMAND_EXECUTION_STATUS,sizeof(state),&state,nullptr));
-        return state;
-    }
-    cl_int wait(cl_event& event) noexcept {
-        if (!event) return CL_SUCCESS;
-        auto status=api.WaitForEvents(1,&event);
-        api.ReleaseEvent(event);
-        event=nullptr;
+    cl_int wait(cl_command_queue q,cl_uint count,const cl_event* events) noexcept {
+        auto status=api.WaitForEvents(count,events);
+        // A failed wait itself need not mean that the commands finished.
+        if (status!=CL_SUCCESS && status!=CL_EXEC_STATUS_ERROR_FOR_EVENTS_IN_WAIT_LIST) api.Finish(q);
+        for (cl_uint i=0;i<count;++i) api.ReleaseEvent(events[i]);
         return status;
     }
-    // Both the nonblocking upload's source and its destination must remain
-    // intact. Recycle a completed slot first, blocking only at the limit.
-    Lane& acquire() {
+    Lane& acquire(std::unique_lock<std::mutex>& use) {
         for (auto& lane:lanes) {
-            if (!lane.done) return lane;
-            if (executionStatus(lane.done)<=CL_COMPLETE) {
-                SAE_CL_CHECK(wait(lane.done));
-                return lane;
-            }
+            use=std::unique_lock(lane.mutex,std::try_to_lock);
+            if (use) return lane;
         }
         auto& lane=lanes[cursor++%lanes.size()];
-        SAE_CL_CHECK(wait(lane.done));
+        use=std::unique_lock(lane.mutex);
         return lane;
     }
     void dropAtlas(Memory& mem) noexcept {
         for (auto& lane:lanes) if (lane.atlas==&atlases.back()) {
-            wait(lane.done);
+            std::lock_guard use(lane.mutex);
             lane.atlas=nullptr;
         }
         auto& pixels=atlases.back().pixels;
@@ -89,20 +81,21 @@ class OpenCL final : public Renderer {
         atlases.pop_back();
         ++stats.evictions;
     }
-    void dropImage(Memory& mem) noexcept {
-        wait(images.back().used);
+    void dropImage(Memory& mem,std::unique_lock<std::mutex> use) noexcept {
         auto& pixels=images.back().pixels;
         stats.frameBytes-=pixels.size;
         pixels.reset(mem);
+        use.unlock();
         images.pop_back();
     }
     void clear(Memory& mem) noexcept {
         while (!atlases.empty()) dropAtlas(mem);
-        while (!images.empty()) dropImage(mem);
+        while (!images.empty()) dropImage(mem,std::unique_lock(images.back().mutex));
         for (auto& lane:lanes) {
-            wait(lane.done);
+            std::lock_guard use(lane.mutex);
             lane.scratch.reset(mem);
             std::vector<unsigned char>().swap(lane.packet.bytes);
+            std::vector<cl_event>().swap(lane.events);
         }
     }
     // OpenCL buffers cannot be indexed via a table of host pointers. Place
@@ -149,57 +142,52 @@ class OpenCL final : public Renderer {
         return entry;
     }
 
-    void copy(cl_command_queue q,Image& image,void* src,int from,void* dst,int to) {
+    cl_int copy(cl_command_queue q,Image& image,void* src,int from,void* dst,int to,
+                cl_event dependency,cl_event* result) {
         const auto& key=image.key;
         const size_t origin[3]={},region[3]={size_t(key.width)*16,size_t(key.height),1};
-        // Chain the writer and subsequent readers, even across host queues.
-        // The last event also guards returning the allocation to AE.
-        cl_event next=nullptr;
-        auto& used=image.used;
-        if (used && executionStatus(used)<CL_COMPLETE) SAE_CL_CHECK(wait(used));
-        bool outOfOrder=unordered(q);
-        if (outOfOrder) barrier(q);
-        SAE_CL_CHECK(api.EnqueueCopyBufferRect(q,buffer(src),buffer(dst),origin,origin,region,from,0,to,0,
-                                               used?1:0,used?&used:nullptr,&next));
-        if (used) api.ReleaseEvent(used);
-        used=next;
-        SAE_CL_CHECK(outOfOrder?api.WaitForEvents(1,&used):api.Flush(q));
+        return api.EnqueueCopyBufferRect(q,buffer(src),buffer(dst),origin,origin,region,from,0,to,0,
+                                         dependency?1:0,dependency?&dependency:nullptr,result);
     }
-    void remember(Memory& mem,cl_command_queue q,const FrameKey& key,void* dst,int stride) {
-        int pitch=key.width*16;
-        size_t bytes=size_t(pitch)*key.height;
-        if (bytes>budget) return;
-        for (auto& image:images) if (image.key==key) return;
+    // Reserve space before dispatch so the optional cache write can share
+    // the draw's single host wait. Never publish a failed frame.
+    Image* reserveImage(Memory& mem,const FrameKey& key,std::unique_lock<std::mutex>& use) {
+        size_t bytes=size_t(key.width)*16*key.height;
+        if (bytes>budget) return nullptr;
+        for (auto& image:images) if (image.key==key) {
+            use=std::unique_lock(image.mutex,std::try_to_lock);
+            if (use && image.valid) use.unlock();
+            return use?&image:nullptr;
+        }
         while (stats.frameBytes+bytes>budget || images.size()>=1024) {
             auto last=std::prev(images.end());
-            // Fixed-size playback can reuse the retired buffer on the queue.
-            // Its previous reader still participates in the event chain.
+            use=std::unique_lock(last->mutex,std::try_to_lock);
+            if (!use) return nullptr;
             if (last->pixels.size==bytes) {
                 last->key=key;
-                try {
-                    copy(q,*last,dst,stride,last->pixels.data,pitch);
-                    images.splice(images.begin(),images,last);
-                } catch (const cl::Error&) { dropImage(mem); }
-                return;
+                last->valid=false;
+                images.splice(images.begin(),images,last);
+                return &*last;
             }
-            dropImage(mem);
+            dropImage(mem,std::move(use));
         }
-        Image image{key,{}};
         try {
-            image.pixels.reserve(mem,bytes);
-            copy(q,image,dst,stride,image.pixels.data,pitch);
-            images.push_front(image);
+            auto& image=images.emplace_front();
+            image.key=key;
+            try { image.pixels.reserve(mem,bytes); }
+            catch (...) { images.pop_front();throw; }
             stats.frameBytes+=bytes;
-            return;
+            use=std::unique_lock(image.mutex);
+            return &image;
         } catch (const std::bad_alloc&) {}
         catch (const cl::Error&) {}
-        wait(image.used);
-        image.pixels.reset(mem);
+        return nullptr;
     }
 
     void draw(Memory& mem,cl_command_queue q,const Plan& plan,const Asset& asset,void* dst,int stride,
-              const std::vector<PageView>& external,Bindings& bindings) {
-        auto& lane=acquire();
+              const std::vector<PageView>& external,Bindings& bindings,const FrameKey* key,std::unique_lock<std::mutex>& lock) {
+        std::unique_lock<std::mutex> laneUse,imageUse;
+        auto& lane=acquire(laneUse);
         auto& packet=lane.packet;
         auto& scratch=lane.scratch;
         lane.atlas=nullptr;
@@ -239,26 +227,36 @@ class OpenCL final : public Renderer {
         // Odd layer bounds can force tiny work-groups. Dispatch complete
         // tiles and let the driver pick a supported local size.
         const size_t global[]={size_t(d.columns)*d.tileSize,size_t(plan.rows)*d.tileSize};
-        bool outOfOrder=unordered(q);
-        if (outOfOrder && !external.empty()) barrier(q);
-        SAE_CL_CHECK(api.EnqueueWriteBuffer(q,data,CL_FALSE,0,packet.bytes.size(),packet.bytes.data(),0,nullptr,nullptr));
+        lane.events.resize(external.size()+3);
+        auto events=lane.events.data();
+        auto* image=key?reserveImage(mem,*key,imageUse):nullptr;
+        if (unordered(q)) barrier(q);
+        SAE_CL_CHECK(api.EnqueueWriteBuffer(q,data,CL_FALSE,0,packet.bytes.size(),packet.bytes.data(),0,nullptr,events));
+        cl_uint count=1;
         try {
             for (size_t i=0;i<external.size();++i) {
                 auto at=offsets[bindings.pages.size()+i];
-                if (at!=CL_ULONG_MAX)
-                    SAE_CL_CHECK(api.EnqueueCopyBuffer(q,buffer(external[i].rgba),data,0,at,worldBytes(external[i]),0,nullptr,nullptr));
+                if (at==CL_ULONG_MAX) continue;
+                SAE_CL_CHECK(api.EnqueueCopyBuffer(q,buffer(external[i].rgba),data,0,at,worldBytes(external[i]),0,nullptr,events+count));
+                ++count;
             }
-            if (outOfOrder) barrier(q);
-            cl_event done=nullptr;
-            SAE_CL_CHECK(api.EnqueueNDRangeKernel(q,kernel,2,nullptr,global,nullptr,0,nullptr,&done));
-            lane.done=done;
-        } catch (...) { api.Finish(q);throw; }
-        bool retireAtlas=stats.textureBytes>budget;
-        if (outOfOrder || retireAtlas || scratch.size>(64ull<<20)) {
-            SAE_CL_CHECK(wait(lane.done));
-            if (scratch.size>(64ull<<20)) scratch.reset(mem);
+            SAE_CL_CHECK(api.EnqueueNDRangeKernel(q,kernel,2,nullptr,global,nullptr,count,events,events+count));
+            ++count;
+        } catch (...) { wait(q,count,events);throw; }
+        if (image && copy(q,*image,dst,stride,image->pixels.data,key->width*16,events[count-1],events+count)==CL_SUCCESS)
+            ++count;
+        else image=nullptr;
+
+        bool retireAtlas=stats.textureBytes>budget,large=scratch.size>(64ull<<20);
+        if (!retireAtlas && !large) lock.unlock();
+        auto status=wait(q,count,events);
+        if (image) image->valid=status==CL_SUCCESS;
+        if (large) scratch.reset(mem);
+        if (retireAtlas) {
+            laneUse.unlock();
+            dropAtlas(mem);
         }
-        if (retireAtlas) dropAtlas(mem);
+        cl::check(status,"clWaitForEvents");
     }
     static size_t worldBytes(const PageView& page) {
         size_t row=size_t(page.width)*16;
@@ -292,24 +290,26 @@ public:
         SAE_CL_CHECK(status);
     }
     ~OpenCL() override {
-        for (auto& lane:lanes) wait(lane.done);
-        for (auto& image:images) wait(image.used);
         api.ReleaseKernel(grouped);
         api.ReleaseKernel(plain);
     }
     bool restore(const FrameKey& key,void* dst,int stride,void* queue) override {
         if (!queue || !dst || stride<key.width*16) return false;
-        std::lock_guard lock(mutex);
-        for (auto i=images.begin();i!=images.end();++i) if (i->used && i->key==key) {
-            try { copy(static_cast<cl_command_queue>(queue),*i,i->pixels.data,key.width*16,dst,stride); }
-            catch (const cl::Error&) {
-                // Even a failed flush can leave a copy targeting dst in flight.
-                // A null event at the tail retires the entry until we have Memory.
-                wait(i->used);
-                images.splice(images.end(),images,i);
-                return false;
-            }
+        std::unique_lock lock(mutex);
+        for (auto i=images.begin();i!=images.end();++i) if (i->key==key) {
+            std::unique_lock use(i->mutex);
+            if (!i->valid) return false;
             images.splice(images.begin(),images,i);
+            lock.unlock();
+            auto q=static_cast<cl_command_queue>(queue);
+            try {
+                if (unordered(q)) barrier(q);
+                cl_event done=nullptr;
+                SAE_CL_CHECK(copy(q,*i,i->pixels.data,key.width*16,dst,stride,nullptr,&done));
+                SAE_CL_CHECK(wait(q,1,&done));
+            } catch (const cl::Error&) { i->valid=false;return false; }
+            use.unlock();
+            lock.lock();
             ++stats.hits;
             return true;
         }
@@ -322,16 +322,15 @@ public:
         auto q=static_cast<cl_command_queue>(queue);
         Bindings bindings(plan,asset.textures,external.size());
         std::unique_lock lock(mutex);
-        while (!images.empty() && !images.back().used) dropImage(mem);
         try {
-            draw(mem,q,plan,asset,dst,stride,external,bindings);
-            if (key) remember(mem,q,*key,dst,stride);
+            draw(mem,q,plan,asset,dst,stride,external,bindings,key,lock);
             return;
         } catch (const DeviceFull&) {
         } catch (const cl::Error& error) {
             if (error.code!=CL_MEM_OBJECT_ALLOCATION_FAILURE && error.code!=CL_OUT_OF_RESOURCES &&
                 error.code!=CL_OUT_OF_HOST_MEMORY && error.code!=CL_EXEC_STATUS_ERROR_FOR_EVENTS_IN_WAIT_LIST) throw;
         }
+        if (!lock.owns_lock()) lock.lock();
         auto status=api.Finish(q);
         clear(mem);
         lock.unlock();

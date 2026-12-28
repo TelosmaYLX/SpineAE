@@ -101,7 +101,7 @@ void cachedFrame(Context& ctx,cl_device_id device) {
     auto player=source->checkout();
     auto frame=player.sample(Timeline(source->rig(),{}),0);
     constexpr int w=39,h=27;
-    // Fit exactly one cached frame, including while a reader is pending.
+    // Fit exactly one cached frame.
     auto owner=makeOpenCL(ctx.ctx,device,w*h*16);
     auto& renderer=*owner;
     Plan plan(w,h);
@@ -118,25 +118,34 @@ void cachedFrame(Context& ctx,cl_device_id device) {
     cl_int status;
     auto second=ctx.api.CreateCommandQueue(ctx.ctx,device,0,&status);
     SAE_CL_CHECK(status);
-    auto gate=ctx.api.CreateUserEvent(ctx.ctx,&status);
-    SAE_CL_CHECK(status);
-    SAE_CL_CHECK(ctx.api.EnqueueBarrierWithWaitList(ctx.queue,1,&gate,nullptr));
+    auto other=ctx.allocate(w*h*16);
+    Plan empty(w,h);
+    empty.bin();
     auto allocations=ctx.allocations;
-    auto submitted=std::async(std::launch::async,[&] {
-        renderer.render(ctx,plan,source->asset(),a,(w+2)*16,ctx.queue,&key);
-        CHECK(renderer.restore(key,b,w*16,second));
-        // A different packet must not overwrite the first pending upload.
-        Plan empty(w,h);
-        empty.bin();
-        renderer.render(ctx,empty,source->asset(),a,(w+2)*16,ctx.queue,&next);
-    });
-    auto ready=submitted.wait_for(std::chrono::seconds(5));
-    SAE_CL_CHECK(ctx.api.SetUserEventStatus(gate,CL_COMPLETE));
-    SAE_CL_CHECK(ctx.api.ReleaseEvent(gate));
-    submitted.get();
-    CHECK(ready==std::future_status::ready);
-    SAE_CL_CHECK(ctx.api.Finish(second));
+    // The caller must wait for its own output, without blocking another
+    // AE render thread submitting work on an independent queue.
+    auto stalled=[&](cl_command_queue q,cl_command_queue free,auto work) {
+        auto gate=ctx.api.CreateUserEvent(ctx.ctx,&status);
+        SAE_CL_CHECK(status);
+        SAE_CL_CHECK(ctx.api.EnqueueBarrierWithWaitList(q,1,&gate,nullptr));
+        auto frame=std::async(std::launch::async,work);
+        auto pending=frame.wait_for(std::chrono::milliseconds(100));
+        auto parallel=std::async(std::launch::async,[&] {
+            renderer.render(ctx,empty,source->asset(),other,w*16,free);
+        });
+        auto ready=parallel.wait_for(std::chrono::seconds(5));
+        SAE_CL_CHECK(ctx.api.SetUserEventStatus(gate,CL_COMPLETE));
+        SAE_CL_CHECK(ctx.api.ReleaseEvent(gate));
+        frame.get();
+        parallel.get();
+        CHECK(pending==std::future_status::timeout);
+        CHECK(ready==std::future_status::ready);
+    };
+    stalled(ctx.queue,second,[&] {renderer.render(ctx,plan,source->asset(),a,(w+2)*16,ctx.queue,&key);});
+    stalled(second,ctx.queue,[&] {CHECK(renderer.restore(key,b,w*16,second));});
+    renderer.render(ctx,empty,source->asset(),a,(w+2)*16,ctx.queue,&next);
     SAE_CL_CHECK(ctx.api.ReleaseCommandQueue(second));
+    ctx.release(other);
     CHECK(ctx.allocations==allocations+2); // One cached frame and a second scratch buffer.
     CHECK(!renderer.restore(key,b,w*16,ctx.queue));
     CHECK(renderer.metrics().hits==1 && renderer.metrics().frameBytes==w*h*16);
@@ -215,14 +224,14 @@ void unorderedAccess(Context& ctx,cl_device_id device) {
         ordered=false;
         return driver.EnqueueCopyBuffer(args...);
     };
-    api.EnqueueNDRangeKernel=[](auto... args) {
-        CHECK(ordered);
+    api.EnqueueNDRangeKernel=[](auto q,auto k,auto n,auto offset,auto global,auto local,auto count,auto deps,auto done) {
+        CHECK(count && deps && (ordered || count==2));
         ordered=false;
-        return driver.EnqueueNDRangeKernel(args...);
+        return driver.EnqueueNDRangeKernel(q,k,n,offset,global,local,count,deps,done);
     };
-    api.EnqueueCopyBufferRect=[](auto... args) {
-        CHECK(ordered);
-        return driver.EnqueueCopyBufferRect(args...);
+    api.EnqueueCopyBufferRect=[](auto q,auto a,auto b,auto src,auto dst,auto region,auto s,auto x,auto d,auto y,auto count,auto deps,auto done) {
+        CHECK(ordered || (count==1 && deps));
+        return driver.EnqueueCopyBufferRect(q,a,b,src,dst,region,s,x,d,y,count,deps,done);
     };
     api.EnqueueReadBufferRect=[](auto... args) {
         CHECK(ordered);
@@ -246,24 +255,19 @@ void unorderedAccess(Context& ctx,cl_device_id device) {
 void recovery(Context& ctx,cl_device_id device) {
     // Report failures on completed commands without exhausting the real GPU.
     static const cl::Api driver;
-    static bool failedEvent,failCopy;
+    static bool fail;
+    static int waits,finishes;
     cl::Api api;
-    api.GetEventInfo=[](auto event,auto field,auto bytes,auto value,auto size) {
-        auto status=driver.GetEventInfo(event,field,bytes,value,size);
-        if (failedEvent && status==CL_SUCCESS && field==CL_EVENT_COMMAND_EXECUTION_STATUS)
-            *static_cast<cl_int*>(value)=CL_OUT_OF_RESOURCES;
-        return status;
-    };
     api.WaitForEvents=[](auto... args) {
+        ++waits;
         auto status=driver.WaitForEvents(args...);
-        if ((!failedEvent && !failCopy) || status!=CL_SUCCESS) return status;
-        failedEvent=failCopy=false;
+        if (!fail || status!=CL_SUCCESS) return status;
+        fail=false;
         return CL_EXEC_STATUS_ERROR_FOR_EVENTS_IN_WAIT_LIST;
     };
-    api.Flush=[](auto q) {
-        if (!failCopy) return driver.Flush(q);
-        failCopy=false;
-        return CL_OUT_OF_RESOURCES;
+    api.Finish=[](auto q) {
+        ++finishes;
+        return driver.Finish(q);
     };
     auto renderer=cl::makeRenderer(std::move(api),ctx.ctx,device,16);
     Plan plan(1,1);
@@ -272,26 +276,29 @@ void recovery(Context& ctx,cl_device_id device) {
     auto dst=ctx.allocate(16);
     auto render=[&] { renderer->render(ctx,plan,{},dst,16,ctx.queue,&key); };
     auto restore=[&] { return renderer->restore(key,dst,16,ctx.queue); };
+    waits=finishes=0;
     render();
-    failCopy=true; // Flush on an in-order queue, event wait otherwise.
-    CHECK(!restore() && !failCopy);
+    CHECK(waits==1 && finishes==0);
+    fail=true;
+    CHECK(!restore() && !fail);
+    CHECK(renderer->metrics().hits==0);
     CHECK(!restore());
     render();
     CHECK(restore() && renderer->metrics().frameBytes==16);
-    SAE_CL_CHECK(ctx.api.Finish(ctx.queue));
-    failedEvent=true;
-    CHECK(!restore() && !failedEvent);
-    render();
-    CHECK(restore() && renderer->metrics().frameBytes==16);
+    CHECK(waits==4 && finishes==0);
 
-    // Detect the failed kernel on lane reuse or at the out-of-order wait.
+    // The same call must handle the failure, even without a subsequent draw.
+    renderer->purge(ctx);
     SaColor pixel{1,1,1,1};
     ctx.upload(dst,&pixel,16);
-    failedEvent=true;
+    fail=true;
     render();
     ctx.download(&pixel,dst,16);
-    CHECK(!failedEvent && pixel.a==0 && ctx.blocks.size()==1);
+    CHECK(!fail && pixel.a==0 && ctx.blocks.size()==1);
     CHECK(!restore() && renderer->metrics().scratchBytes==0);
+    fail=true;
+    renderer->render(ctx,plan,{},dst,16,ctx.queue);
+    CHECK(!fail && ctx.blocks.size()==1);
     render();
     CHECK(restore());
     renderer->purge(ctx);
@@ -303,10 +310,10 @@ void recovery(Context& ctx,cl_device_id device) {
     Plan filled(1,1);
     filled.add(player.sample(Timeline(source->rig(),{}),0),{1,0,0,-1,.5f,.5f});
     filled.bin();
-    failedEvent=true;
+    fail=true;
     renderer->render(ctx,filled,source->asset(),dst,16,ctx.queue);
     ctx.download(&pixel,dst,16);
-    CHECK(!failedEvent);
+    CHECK(!fail);
     CHECK(ctx.blocks.size()==1);
     CHECK(pixel.a>0);
     ctx.release(dst);
