@@ -26,7 +26,7 @@
 
 ## Installation & Basics
 
-Double-click `SpineAE-Setup.exe` and grant administrator access if Windows asks. Check the AE versions you want or click **Select all**. Use **Locate AE** at the bottom left to add a missing version. Click **Install** to install the plug-in in every selected version and overwrite any existing copy. If AE is open, save your work and restart AE. See [Installing the Plugin](../README.en.md#installing-the-plugin) for command-line and manual installation.
+Double-click `SpineAE-Setup.exe` and grant administrator access if Windows asks. Check the AE versions you want or click **Select all**. Use **Locate AE** at the bottom left to add a missing version. Click **Install** to install the plug-in in every selected version and overwrite any existing copy. If AE is open, save your work and restart AE. If you only have `SpineAE.aex`, follow the [manual installation instructions](../README.en.md#installing-the-plugin).
 
 1. Open a composition and save your project, then choose **File → Import → Import Spine Animation** to select a skeleton file or folder. You can also drag one or more `.json`, `.skel`, or `.bytes` files from Explorer onto the console to create layers in the active composition (locked layers are untouched). Both the media precomp and master layer take the skeleton filename without extension; media precomps default to 3 hours and master layers match the composition duration.
 2. Select the Spine master layer and press `F3` to open **Effect Controls**. Use **Import / Replace** to swap files on the same layer, or click **Select Animation** to switch animations (newly imported animations loop by default).
