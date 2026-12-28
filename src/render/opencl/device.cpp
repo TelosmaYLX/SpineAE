@@ -20,22 +20,61 @@ struct Atlas {
 struct Image {
     FrameKey key;
     Buffer pixels;
+    cl_event used=nullptr;
+};
+struct Lane {
+    Packet packet;
+    Buffer scratch;
+    const Atlas* atlas=nullptr;
+    cl_event done=nullptr;
 };
 
 class OpenCL final : public Renderer {
     cl::Api api;
-    cl_kernel kernel;
+    cl_kernel plain,grouped;
     size_t budget;
-    // The effects can render on different host queues. Keep the mutable
-    // kernel arguments, scratch buffer and both LRUs exclusive until completion.
+    // Protect cache updates and the kernel argument/dispatch pair. Queued
+    // work continues after submission, including on other AE render threads.
     mutable std::mutex mutex;
     std::list<Atlas> atlases;
     std::list<Image> images;
-    Packet packet;
-    Buffer scratch;
+    std::array<Lane,8> lanes;
+    size_t cursor=0;
     Metrics stats;
 
+    bool unordered(cl_command_queue q) const {
+        cl_command_queue_properties flags=0;
+        SAE_CL_CHECK(api.GetCommandQueueInfo(q,CL_QUEUE_PROPERTIES,sizeof(flags),&flags,nullptr));
+        return (flags&CL_QUEUE_OUT_OF_ORDER_EXEC_MODE_ENABLE)!=0;
+    }
+    cl_int wait(cl_event& event) noexcept {
+        if (!event) return CL_SUCCESS;
+        auto status=api.WaitForEvents(1,&event);
+        api.ReleaseEvent(event);
+        event=nullptr;
+        return status;
+    }
+    // Both the nonblocking upload's source and its destination must remain
+    // intact. Recycle a completed slot first, blocking only at the limit.
+    Lane& acquire() {
+        for (auto& lane:lanes) {
+            if (!lane.done) return lane;
+            cl_int state;
+            SAE_CL_CHECK(api.GetEventInfo(lane.done,CL_EVENT_COMMAND_EXECUTION_STATUS,sizeof(state),&state,nullptr));
+            if (state<=CL_COMPLETE) {
+                SAE_CL_CHECK(wait(lane.done));
+                return lane;
+            }
+        }
+        auto& lane=lanes[cursor++%lanes.size()];
+        SAE_CL_CHECK(wait(lane.done));
+        return lane;
+    }
     void dropAtlas(Memory& mem) noexcept {
+        for (auto& lane:lanes) if (lane.atlas==&atlases.back()) {
+            wait(lane.done);
+            lane.atlas=nullptr;
+        }
         auto& pixels=atlases.back().pixels;
         stats.textureBytes-=pixels.size;
         pixels.reset(mem);
@@ -43,6 +82,7 @@ class OpenCL final : public Renderer {
         ++stats.evictions;
     }
     void dropImage(Memory& mem) noexcept {
+        wait(images.back().used);
         auto& pixels=images.back().pixels;
         stats.frameBytes-=pixels.size;
         pixels.reset(mem);
@@ -51,7 +91,11 @@ class OpenCL final : public Renderer {
     void clear(Memory& mem) noexcept {
         while (!atlases.empty()) dropAtlas(mem);
         while (!images.empty()) dropImage(mem);
-        scratch.reset(mem);
+        for (auto& lane:lanes) {
+            wait(lane.done);
+            lane.scratch.reset(mem);
+            std::vector<unsigned char>().swap(lane.packet.bytes);
+        }
     }
     // OpenCL buffers cannot be indexed via a table of host pointers. Place
     // just the visible regions and mip ranges in one reusable device buffer.
@@ -97,35 +141,63 @@ class OpenCL final : public Renderer {
         return entry;
     }
 
-    void copy(cl_command_queue q,const FrameKey& key,void* src,int from,void* dst,int to) {
+    void copy(cl_command_queue q,Image& image,void* src,int from,void* dst,int to) {
+        const auto& key=image.key;
         const size_t origin[3]={},region[3]={size_t(key.width)*16,size_t(key.height),1};
-        SAE_CL_CHECK(api.EnqueueCopyBufferRect(q,buffer(src),buffer(dst),origin,origin,region,from,0,to,0,0,nullptr,nullptr));
-        SAE_CL_CHECK(api.Finish(q));
+        // Chain the writer and subsequent readers, even across host queues.
+        // The last event also guards returning the allocation to AE.
+        cl_event next=nullptr;
+        auto& used=image.used;
+        SAE_CL_CHECK(api.EnqueueCopyBufferRect(q,buffer(src),buffer(dst),origin,origin,region,from,0,to,0,
+                                               used?1:0,used?&used:nullptr,&next));
+        if (used) api.ReleaseEvent(used);
+        used=next;
+        SAE_CL_CHECK(unordered(q)?api.Finish(q):api.Flush(q));
     }
     void remember(Memory& mem,cl_command_queue q,const FrameKey& key,void* dst,int stride) {
         int pitch=key.width*16;
         size_t bytes=size_t(pitch)*key.height;
         if (bytes>budget) return;
         for (auto& image:images) if (image.key==key) return;
-        while (stats.frameBytes+bytes>budget || images.size()>=1024) dropImage(mem);
-        Buffer pixels;
+        while (stats.frameBytes+bytes>budget || images.size()>=1024) {
+            auto last=std::prev(images.end());
+            // Fixed-size playback can reuse the retired buffer on the queue.
+            // Its previous reader still participates in the event chain.
+            if (last->pixels.size==bytes) {
+                last->key=key;
+                try {
+                    copy(q,*last,dst,stride,last->pixels.data,pitch);
+                    images.splice(images.begin(),images,last);
+                } catch (const cl::Error&) { dropImage(mem); }
+                return;
+            }
+            dropImage(mem);
+        }
+        Image image{key,{}};
         try {
-            pixels.reserve(mem,bytes);
-            copy(q,key,dst,stride,pixels.data,pitch);
-            images.push_front({key,pixels});
+            image.pixels.reserve(mem,bytes);
+            copy(q,image,dst,stride,image.pixels.data,pitch);
+            images.push_front(image);
             stats.frameBytes+=bytes;
-        } catch (const std::bad_alloc&) { pixels.reset(mem); }
-        catch (const cl::Error&) { pixels.reset(mem); }
+            return;
+        } catch (const std::bad_alloc&) {}
+        catch (const cl::Error&) {}
+        wait(image.used);
+        image.pixels.reset(mem);
     }
 
     void draw(Memory& mem,cl_command_queue q,const Plan& plan,const Asset& asset,void* dst,int stride,
-              const std::vector<PageView>& external) {
-        Bindings bindings(plan,asset.textures,external.size());
+              const std::vector<PageView>& external,Bindings& bindings) {
+        auto& lane=acquire();
+        auto& packet=lane.packet;
+        auto& scratch=lane.scratch;
+        lane.atlas=nullptr;
         std::vector<PageView> pages;
         std::vector<cl_ulong> offsets;
         cl_mem texture=nullptr;
         if (!bindings.pages.empty()) {
             auto& entry=atlas(mem,q,asset,plan,bindings);
+            lane.atlas=&entry;
             pages=entry.pages;
             offsets=entry.offsets;
             texture=buffer(entry.pixels.data);
@@ -148,21 +220,31 @@ class OpenCL final : public Renderer {
         d.offsets=packet.pack(offsets);
         scratch.reserve(mem,total);
         cl_mem data=buffer(scratch.data),output=buffer(dst);
-        SAE_CL_CHECK(api.EnqueueWriteBuffer(q,data,CL_TRUE,0,packet.bytes.size(),packet.bytes.data(),0,nullptr,nullptr));
-        for (size_t i=0;i<external.size();++i) {
-            auto at=offsets[bindings.pages.size()+i];
-            if (at!=CL_ULONG_MAX)
-                SAE_CL_CHECK(api.EnqueueCopyBuffer(q,buffer(external[i].rgba),data,0,at,worldBytes(external[i]),0,nullptr,nullptr));
-        }
-        if (!external.empty()) SAE_CL_CHECK(api.Finish(q));
+        auto kernel=d.grouped?grouped:plain;
         SAE_CL_CHECK(api.SetKernelArg(kernel,0,sizeof(data),&data));
         SAE_CL_CHECK(api.SetKernelArg(kernel,1,sizeof(texture),&texture));
         SAE_CL_CHECK(api.SetKernelArg(kernel,2,sizeof(output),&output));
         SAE_CL_CHECK(api.SetKernelArg(kernel,3,sizeof(d),&d));
-        const size_t global[]={size_t(d.width),size_t(d.height)};
-        SAE_CL_CHECK(api.EnqueueNDRangeKernel(q,kernel,2,nullptr,global,nullptr,0,nullptr,nullptr));
-        SAE_CL_CHECK(api.Finish(q));
-        if (scratch.size>(64ull<<20)) scratch.reset(mem);
+        // Odd layer bounds can force tiny work-groups. Dispatch complete
+        // tiles and let the driver pick a supported local size.
+        const size_t global[]={size_t(d.columns)*d.tileSize,size_t(plan.rows)*d.tileSize};
+        bool outOfOrder=unordered(q);
+        SAE_CL_CHECK(api.EnqueueWriteBuffer(q,data,CL_FALSE,0,packet.bytes.size(),packet.bytes.data(),0,nullptr,nullptr));
+        try {
+            for (size_t i=0;i<external.size();++i) {
+                auto at=offsets[bindings.pages.size()+i];
+                if (at!=CL_ULONG_MAX)
+                    SAE_CL_CHECK(api.EnqueueCopyBuffer(q,buffer(external[i].rgba),data,0,at,worldBytes(external[i]),0,nullptr,nullptr));
+            }
+            if (outOfOrder) SAE_CL_CHECK(api.Finish(q));
+            cl_event done=nullptr;
+            SAE_CL_CHECK(api.EnqueueNDRangeKernel(q,kernel,2,nullptr,global,nullptr,0,nullptr,&done));
+            lane.done=done;
+        } catch (...) { api.Finish(q);throw; }
+        if (outOfOrder || scratch.size>(64ull<<20)) {
+            SAE_CL_CHECK(wait(lane.done));
+            if (scratch.size>(64ull<<20)) scratch.reset(mem);
+        }
         if (stats.textureBytes>budget) dropAtlas(mem);
     }
     static size_t worldBytes(const PageView& page) {
@@ -180,9 +262,9 @@ public:
         cl_program program=api.CreateProgramWithSource(context,1,&source,nullptr,&status);
         SAE_CL_CHECK(status);
         std::unique_ptr<_cl_program,decltype(api.ReleaseProgram)> release(program,api.ReleaseProgram);
-        const char* options=(fp&CL_FP_CORRECTLY_ROUNDED_DIVIDE_SQRT)?
-            "-cl-std=CL1.2 -cl-fp32-correctly-rounded-divide-sqrt":"-cl-std=CL1.2";
-        status=api.BuildProgram(program,1,&device,options,nullptr,nullptr);
+        std::string options="-cl-std=CL1.2 -DSAE_TILE_SIZE="+std::to_string(Plan::tileSize);
+        if (fp&CL_FP_CORRECTLY_ROUNDED_DIVIDE_SQRT) options+=" -cl-fp32-correctly-rounded-divide-sqrt";
+        status=api.BuildProgram(program,1,&device,options.c_str(),nullptr,nullptr);
         if (status!=CL_SUCCESS) {
             size_t bytes=0;
             api.GetProgramBuildInfo(program,device,CL_PROGRAM_BUILD_LOG,0,nullptr,&bytes);
@@ -190,15 +272,23 @@ public:
             if (bytes) api.GetProgramBuildInfo(program,device,CL_PROGRAM_BUILD_LOG,bytes,log.data(),nullptr);
             throw std::runtime_error("OpenCL build failed "+std::to_string(status)+" "+log);
         }
-        kernel=api.CreateKernel(program,"spineRaster",&status);
+        plain=api.CreateKernel(program,"spineRasterPlain",&status);
+        SAE_CL_CHECK(status);
+        grouped=api.CreateKernel(program,"spineRasterGrouped",&status);
+        if (status!=CL_SUCCESS) api.ReleaseKernel(plain);
         SAE_CL_CHECK(status);
     }
-    ~OpenCL() override { api.ReleaseKernel(kernel); }
+    ~OpenCL() override {
+        for (auto& lane:lanes) wait(lane.done);
+        for (auto& image:images) wait(image.used);
+        api.ReleaseKernel(grouped);
+        api.ReleaseKernel(plain);
+    }
     bool restore(const FrameKey& key,void* dst,int stride,void* queue) override {
         if (!queue || !dst || stride<key.width*16) return false;
         std::lock_guard lock(mutex);
         for (auto i=images.begin();i!=images.end();++i) if (i->key==key) {
-            try { copy(static_cast<cl_command_queue>(queue),key,i->pixels.data,key.width*16,dst,stride); }
+            try { copy(static_cast<cl_command_queue>(queue),*i,i->pixels.data,key.width*16,dst,stride); }
             catch (const cl::Error&) { return false; }
             images.splice(images.begin(),images,i);
             ++stats.hits;
@@ -211,9 +301,10 @@ public:
         validateFrame(plan,dst,stride,key);
         if (!queue) throw std::invalid_argument("Missing OpenCL queue");
         auto q=static_cast<cl_command_queue>(queue);
+        Bindings bindings(plan,asset.textures,external.size());
         std::unique_lock lock(mutex);
         try {
-            draw(mem,q,plan,asset,dst,stride,external);
+            draw(mem,q,plan,asset,dst,stride,external,bindings);
             if (key) remember(mem,q,*key,dst,stride);
             return;
         } catch (const DeviceFull&) {
@@ -239,7 +330,7 @@ public:
         std::lock_guard lock(mutex);
         auto result=stats;
         result.entries=atlases.size();
-        result.scratchBytes=scratch.size;
+        for (auto& lane:lanes) result.scratchBytes+=lane.scratch.size;
         return result;
     }
     void purge(Memory& mem) noexcept override {

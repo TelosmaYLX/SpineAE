@@ -199,9 +199,9 @@ Expand **Texture Replace → \<Slot Name\>** in the master layer's Effect Contro
 ## Textures, Color Management & Frame Caching
 
 - **Missing Assets & Formats**: Skeletons with partial missing images or atlas regions still import and play cleanly (missing regions simply draw blank). Supports PNG, JPEG, TIFF, static WebP, and 24/32-bit TGA (including RLE), preserving 16-bit precision for PNG and TIFF.
-- **Downsampling**: Both CPU and CUDA pick per-region mipmap levels from triangle screen footprint, using trilinear filtering in Linear mode and crisp pixels in Nearest mode. Full atlas support for `filter`, `repeat`, `scale`, and underscore sequence `index`.
+- **Downsampling** on CPU, CUDA, and OpenCL uses each triangle’s screen footprint to select per-region mipmap levels. Linear mode uses trilinear filtering and Nearest mode keeps pixels crisp. Atlas settings include `filter`, `repeat`, `scale`, and underscore sequence `index`.
 - **Color Management**: When an AE working space is active, SpineAE un-premultiplies as needed, converts embedded RGB/gray ICC profiles (or sRGB default) to the working space, and builds mipmaps—preserving zero-alpha additive glow in premultiplied textures. In OCIO projects, untagged textures match explicit OCIO file rules first; unmanaged projects preserve raw pixel values.
-- **Loop Frame Caching**: Reuses cached poses and output pixels across loop cycles whenever track times, skins, visibility, constraints, masks, controllers, and transforms match (CPU via AE cache; CUDA via device-local cache sharing textures across master and split layers, capped at `384 MiB` or `256` images per device). Cross-cycle reuse is bypassed during active physics or transitions; physics history retains checkpoints every second.
+- **Loop frame caching** reuses poses and output pixels when track times, skins, visibility, constraints, masks, controllers, and transforms match. The CPU uses AE’s cache. CUDA and OpenCL share textures across master and split layers on the same device. OpenCL caches up to `384 MiB` or `1024` output images per device, whichever comes first. CUDA adjusts capacity based on available device memory. Active physics and transitions skip cross-cycle reuse. Physics history retains a checkpoint every second.
 
 ---
 

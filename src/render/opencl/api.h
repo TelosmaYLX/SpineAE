@@ -22,6 +22,10 @@ protected:
 public:
 #define SAE_CL_FN(name) decltype(&::cl##name) name=symbol<decltype(&::cl##name)>("cl" #name)
     SAE_CL_FN(GetDeviceInfo);
+    SAE_CL_FN(GetCommandQueueInfo);
+    SAE_CL_FN(GetEventInfo);
+    SAE_CL_FN(WaitForEvents);
+    SAE_CL_FN(ReleaseEvent);
     SAE_CL_FN(CreateProgramWithSource);
     SAE_CL_FN(BuildProgram);
     SAE_CL_FN(GetProgramBuildInfo);
@@ -35,6 +39,7 @@ public:
     SAE_CL_FN(EnqueueCopyBufferRect);
     SAE_CL_FN(EnqueueReadBufferRect);
     SAE_CL_FN(EnqueueWriteBufferRect);
+    SAE_CL_FN(Flush);
     SAE_CL_FN(Finish);
 #undef SAE_CL_FN
 };
