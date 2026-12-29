@@ -192,7 +192,7 @@ void Controller::update() {
     view->update(std::move(state));
 }
 
-void Controller::execute(Request request) {
+void Controller::execute(Request request) try {
     if (request.command==Command::show || request.command==Command::pickGuide) {
         Panels panels(basic,kAEGPPanelSuite,kAEGPPanelSuiteVersion1);
         A_Boolean shown=false,front=false;
@@ -209,7 +209,8 @@ void Controller::execute(Request request) {
     if (request.command==Command::importFile) {
         const bool dropped=!request.importPath.empty();
         Comp comp(h,nullptr,dropped);
-        auto path=dropped?std::move(request.importPath):chooseFile(main);
+        auto& path=request.importPath;
+        if (!dropped) path=chooseFile(main);
         if (path.empty()) return;
         auto names=chooseRigs(main,path,true);
         if (names.empty()) return;
@@ -261,7 +262,8 @@ void Controller::execute(Request request) {
         reload(*fx,review);break;
     case Command::relink:
     case Command::replace: {
-        auto path=chooseFile(main);
+        auto& path=request.importPath;
+        path=chooseFile(main);
         if (path.empty()) return;
         auto names=chooseRigs(main,path,false);
         if (names.empty()) return;
@@ -414,5 +416,8 @@ void Controller::execute(Request request) {
         break;
     default: break;
     }
+} catch (const MissingSkeletonVersion&) {
+    if (_wcsicmp(request.importPath.extension().c_str(),L".json")) throw;
+    panel::wrongJson(main);
 }
 }

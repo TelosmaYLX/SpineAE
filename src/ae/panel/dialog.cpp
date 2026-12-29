@@ -391,6 +391,14 @@ bool confirmClear(HWND owner) {
 void missingSplit(HWND owner) {
     Notice(tr(L"缺少分层插槽",L"Missing slots"),tr(L"请选择新的插槽，或取消更新后先移除对应的分层。",L"Choose new slots or cancel and remove the affected splits first.")).show(owner);
 }
+void wrongJson(HWND owner) {
+    Notice(tr(L"⚠ 导入动画失败",L"⚠ Animation import failed"),
+           tr(L"当前 JSON 文件中未找到有效的 Spine 动画数据，可能选择了错误的文件。\n\n"
+              L"请检查并重新选择 Spine 导出的骨架文件，或直接导入 .spine 工程文件。",
+              L"No valid Spine animation data was found in this JSON file. You may have selected the wrong file.\n\n"
+              L"Choose a skeleton file exported from Spine or import the .spine project directly."),
+           tr(L"确定",L"OK"),false,true).show(owner);
+}
 void showError(HWND owner,const std::wstring& text) {
     Notice(tr(L"操作失败",L"Operation failed"),text).show(owner);
 }

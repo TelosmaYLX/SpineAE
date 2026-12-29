@@ -131,9 +131,11 @@ struct Run {
         historyStep=0;
         return true;
     }
+    std::string beforeJsonDrop;
+    bool jsonNotice=false;
     void native(project::Session& h) {
         using namespace project;
-        if (state==140) {
+        if (state==140 && beforeJsonDrop.empty()) {
             auto dir=out/L"素材";
             script("app.project.activeItem.layer(1).remove();");
             FootageSuite api(basic,kAEGPFootageSuite,kAEGPFootageSuiteVersion5);
@@ -155,13 +157,30 @@ struct Run {
             // reject it without adding the pending footage or a layer.
             auto invalid=out/"ordinary.json";
             std::ofstream(invalid)<<R"({"title":"data"})";
-            auto before=script("return app.project.numItems;");
-            bool rejected=false;
-            try { importAsset(h,invalid); }
-            catch (const std::runtime_error&) { rejected=true; }
-            if (!rejected || before!=script("return app.project.numItems;") || script("return app.project.activeItem.numLayers;")!="0")
+            beforeJsonDrop=script("return app.project.numItems;");
+            NativePanel().drop(invalid);
+            // The notice runs its own modal loop before the next AE idle.
+            if (!SetTimer(mainWindow(basic),UINT_PTR(this),50,[](HWND owner,UINT,UINT_PTR id,DWORD) {
+                auto w=GetLastActivePopup(owner);
+                if (!w || GetWindow(w,GW_OWNER)!=owner || !IsWindowVisible(w)) return;
+                wchar_t title[64]{},body[512]{};
+                GetWindowTextW(w,title,64);
+                if (!wcsstr(title,L"导入动画失败") && !wcsstr(title,L"Animation import failed")) return;
+                GetDlgItemTextW(w,50,body,512);
+                reinterpret_cast<Run*>(id)->jsonNotice=wcsstr(body,L"JSON") && wcsstr(body,L".spine") && !wcsstr(body,L"ordinary.json");
+                KillTimer(owner,id);
+                SendDlgItemMessageW(w,IDOK,BM_CLICK,0,0);
+            })) throw std::runtime_error("Cannot watch JSON notice");
+            return;
+        }
+        if (state==140) {
+            if (!jsonNotice && ++frameWaits<5) return;
+            KillTimer(mainWindow(basic),UINT_PTR(this));
+            if (!jsonNotice) throw std::runtime_error("Missing wrong JSON notice");
+            if (beforeJsonDrop!=script("return app.project.numItems;") || script("return app.project.activeItem.numLayers;")!="0")
                 throw std::runtime_error("Invalid skeleton modified the project");
-            trace("invalid JSON skeleton left project unchanged");
+            trace("Wrong JSON notice dismissed without adding footage or layers");
+            auto dir=out/L"素材";
             layerId=importAsset(h,dir/"spineboy-pro.skel",nullptr,true);
             trace("binary imported");
             importAsset(h,dir/"spineboy-pro.json",nullptr,true);

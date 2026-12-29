@@ -29,6 +29,12 @@ int wmain(int argc, wchar_t** argv) {
             auto spineJson=write(L"rig.json",R"({"skeleton":{"spine":"3.8.99"},"bones":[{"name":"root"}]})");
             auto plainJson=write(L"data.json",R"({"title":"demo","items":[1,2,3]})");
             CHECK(!isSpineData(spineJson) && !isSpineData(plainJson));
+            CHECK(loadAsset(spineJson).header.version==Version::v38); // A static rig is valid.
+            try { loadAsset(plainJson); CHECK(false); }
+            catch (const MissingSkeletonVersion&) {}
+            try { probe(R"({"skeleton":{"spine":"9.9.0"}})"); CHECK(false); }
+            catch (const MissingSkeletonVersion&) { CHECK(false); }
+            catch (const std::runtime_error& e) { CHECK(std::string(e.what()).find("9.9.0")!=std::string::npos); }
             auto broken=write(L"broken.json",R"({"skeleton":{"spine":"4.2.43"},"bones":[)");
             expectError([&]{loadAsset(broken);},"无法读取骨架文件，请检查文件是否损坏\nJSON 错误码 101");
             write(L"broken.json",R"({"skeleton":{"spine":"4.2.43"},"animations":{"idle":[1,]}})");

@@ -4,6 +4,7 @@
 #include <memory>
 #include <optional>
 #include <map>
+#include <stdexcept>
 #include <string>
 #include <vector>
 
@@ -70,6 +71,9 @@ struct Asset {
     bool reuseAtlas(const Asset&);
     std::shared_ptr<TextureWarmup> warmup;
     void warmTextures(const WorkingSpace&,Alpha) const;
+};
+struct MissingSkeletonVersion : std::runtime_error {
+    using std::runtime_error::runtime_error;
 };
 Header identify(const uint8_t* bytes, size_t size);
 std::vector<fs::path> discover(const fs::path& folder);

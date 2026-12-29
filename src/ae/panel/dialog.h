@@ -54,6 +54,7 @@ SlotTextureResult editSlotTexture(HWND,const SlotTextureInfo&,const PickTextureF
 bool editLayerName(HWND,std::wstring&);
 bool confirmClear(HWND);
 void missingSplit(HWND);
+void wrongJson(HWND);
 bool fileReport(HWND,const std::wstring&,const wchar_t* action=nullptr);
 void textureReport(HWND,const std::wstring&);
 void showError(HWND,const std::wstring&);

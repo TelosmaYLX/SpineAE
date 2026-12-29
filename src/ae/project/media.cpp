@@ -263,7 +263,14 @@ int importAsset(const Comp& comp,const fs::path& file,std::vector<std::string>* 
     std::optional<Library> library;
     if (link) {
         library.emplace(h);
-        if (!_wcsicmp(path.extension().c_str(),L".json")) library->prepare(path);
+        if (!_wcsicmp(path.extension().c_str(),L".json")) {
+            try { library->prepare(path); }
+            catch (const std::runtime_error&) {
+                // Prefer the skeleton diagnostic if both importers reject this JSON.
+                loading.get();
+                throw;
+            }
+        }
     }
     auto ready=loading.get();
     if (missing) missing->clear();

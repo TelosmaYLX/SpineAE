@@ -77,7 +77,7 @@ static Header parse(std::string_view bytes) {
             if (quote < e) tag = bytes.substr(quote + 1, bytes.find('"', quote + 1) - quote - 1);
         }
     }
-    if (!versionLike(tag)) throw std::runtime_error(sae::tr("未找到 Spine 骨架版本","Spine skeleton version not found"));
+    if (!versionLike(tag)) throw MissingSkeletonVersion(sae::tr("未找到 Spine 骨架版本","Spine skeleton version not found"));
     Header header{Version{},std::string(tag),binary};
     auto line = header.line();
 #define SAE_LINE(id, name) if (line == name) return {Version::v##id,header.tag,binary};

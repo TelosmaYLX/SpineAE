@@ -83,6 +83,18 @@ void windows() {
     CHECK(editLayerName(nullptr,name) && name==L"头部");
     closeAfter("clear");CHECK(!confirmClear(nullptr));
     closeAfter("error");showError(nullptr,L"无法读取骨架文件，请检查文件是否损坏\nJSON 错误码 101");
+    schedule([](HWND w) {
+        wchar_t title[64]{},body[256]{},button[32]{};
+        GetWindowTextW(w,title,64);
+        GetDlgItemTextW(w,50,body,256);
+        GetDlgItemTextW(w,IDOK,button,32);
+        CHECK(std::wstring(title)==L"⚠ 导入动画失败" && std::wstring(button)==L"确定");
+        CHECK(std::wstring(body)==L"当前 JSON 文件中未找到有效的 Spine 动画数据，可能选择了错误的文件。\r\n\r\n"
+                                  L"请检查并重新选择 Spine 导出的骨架文件，或直接导入 .spine 工程文件。");
+        snap(w,"wrong-json");
+        SendDlgItemMessageW(w,IDOK,BM_CLICK,0,0);
+    });
+    wrongJson(nullptr);
     closeAfter("import-missing");
     textureReport(nullptr,L"以下图片缺失，请进行检查\n\nCharacter_A_2.png\nweapon/sword");
     schedule([](HWND w) {
