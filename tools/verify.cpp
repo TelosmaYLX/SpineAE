@@ -25,6 +25,8 @@ Result draw(Player& player,const Source& source,const Timeline& timeline,Transfo
     plan.bin();
     Result result;
     result.bones.assign(frame.bones,frame.bones+frame.bone_count);
+    // An inactive skin bone retains the last pose of its previous skin.
+    for (auto& bone:result.bones) if (!bone.active) bone={};
     result.pixels.resize(size*size);
     renderCpu(plan,source.asset().textures,{result.pixels.data(),size,size,size*16,Format::rgba32f},false);
     return result;
