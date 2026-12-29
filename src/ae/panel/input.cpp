@@ -674,13 +674,14 @@ LRESULT View::handle(HWND hwnd,UINT msg,WPARAM w,LPARAM l) {
                 std::wstring path(DragQueryFileW(files,i,nullptr,0)+1,0);
                 path.resize(DragQueryFileW(files,i,path.data(),UINT(path.size())));
                 auto ext=fs::path(path).extension().wstring();
-                if (_wcsicmp(ext.c_str(),L".json") && _wcsicmp(ext.c_str(),L".skel") && _wcsicmp(ext.c_str(),L".bytes")) continue;
+                if (_wcsicmp(ext.c_str(),L".json") && _wcsicmp(ext.c_str(),L".skel") &&
+                    _wcsicmp(ext.c_str(),L".bytes") && _wcsicmp(ext.c_str(),L".spine")) continue;
                 Request request{Command::importFile};
                 request.importPath=std::move(path);
                 submit(std::move(request));
                 accepted=true;
             }
-            if (!accepted) message(tr("请拖入 Spine 骨架文件","Drop a Spine skeleton file"));
+            if (!accepted) message(tr("请拖入 Spine 骨架或工程","Drop a Spine skeleton or project"));
             return 0;
         }
         case previewButton:

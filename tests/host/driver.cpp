@@ -610,7 +610,11 @@ struct Run {
         if (!reopened) { ++state;return; }
         // Check the actual saved dependency after timing the render.
         auto source=boundSource(fx->read());
-        if (!source->asset().header.binary) {
+        if (!source->asset().projectVersion.empty()) {
+            trace(script("var c=app.project.activeItem,s=c.layer(c.numLayers).source.layer('Skeleton').source;"
+                         "if(!s.file||s.useProxy)throw Error('Spine project footage');"
+                         "return 'original Spine project';"));
+        } else if (!source->asset().header.binary) {
             trace(script("var c=app.project.activeItem,s=c.layer(c.numLayers).source.layer('Skeleton').source;"
                          "if(!s.file||!s.useProxy||!(s.proxySource instanceof SolidSource))throw Error('JSON proxy');"
                          "return 'solid proxy with original skeleton';"));
@@ -3387,6 +3391,7 @@ static A_Err idle(AEGP_GlobalRefcon ref,AEGP_IdleRefcon,A_long* sleep) {
 }
 static A_Err death(AEGP_GlobalRefcon ref,AEGP_DeathRefcon) {
     delete reinterpret_cast<Run*>(ref);
+    purgeSources();
     return A_Err_NONE;
 }
 }

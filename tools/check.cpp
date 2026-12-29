@@ -12,7 +12,8 @@ Json inspect(const fs::path& file,bool verify=false) {
     try {
         Asset a=loadAsset(file);
         report["version"]=a.header.tag;
-        report["format"]=a.header.binary?"binary":"json";
+        report["format"]=a.projectVersion.empty()?(a.header.binary?"binary":"json"):"project";
+        if (!a.projectVersion.empty()) report["projectVersion"]=a.projectVersion;
         report["atlas"]=a.atlas.filename().u8string();
         report["pages"]=a.textures.size();
         report["missing"]=a.missing;

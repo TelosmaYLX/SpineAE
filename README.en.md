@@ -37,6 +37,8 @@
 
 ## Supported Spine Versions
 
+Experimental project import accepts saved `.spine` files with one skeleton enabled for export. AE links to the project. SpineAE uses the locally activated `Spine.com` to convert a temporary copy. The first load waits for Spine to start. The next read after a save checks for changes. If automatic detection fails, set `SAE_SPINE_CLI` to the full path of `Spine.com`. The table below covers exported data.
+
 | Version Line | Official Runtime | Format Support |
 | --- | --- | --- |
 | `3.5`, `3.6` | `spine-c` | JSON / `.skel` / `.bytes` (including additive bone & mesh blending) |
@@ -74,7 +76,7 @@ After either installation method, save your work and restart AE if it was open.
 
 ### Getting Started in 3 Steps
 
-1. **Import a Skeleton**: Open a composition and choose **File → Import → Import Spine Animation**, or drag `.json`, `.skel`, or `.bytes` files directly from Explorer onto the SpineAE console.
+1. **Import a Skeleton**: Open a composition and choose **File → Import → Import Spine Animation**, or drag `.json`, `.skel`, `.bytes`, or `.spine` files directly from Explorer onto the SpineAE console.
 2. **Adjust Effect Controls**: Select the Spine master layer and press `F3` to replace files, switch animations, adjust transforms & physics, or enable viewport guides under **View**.
 3. **Open the Console Panel**: Click **Open Console** in Effect Controls or choose **Window → SpineAE** to arrange the 6-track timeline, bind controllers, bake nulls, combine skins, manage event markers/audio, split layers, or replace slot textures.
 
@@ -99,7 +101,7 @@ Detailed workflows, shortcuts, and behavior specs live in the **[Full User Guide
 
 ## Render Nodes
 
-Render nodes also only require `SpineAE.aex` in `Support Files\Plug-ins\`. Run `aerender.exe` directly or pass paths via [tools/SpineRender.ps1](tools/SpineRender.ps1):
+Render nodes need `SpineAE.aex` in `Support Files\Plug-ins\`. Nodes that read `.spine` projects also need an activated Spine installation. Run `aerender.exe` directly or pass paths via [tools/SpineRender.ps1](tools/SpineRender.ps1):
 
 ```powershell
 .\tools\SpineRender.ps1 -Project 'C:\Projects\main.aep' -Renderer 'C:\Program Files\Adobe\Adobe After Effects\Support Files\aerender.exe' -comp Main

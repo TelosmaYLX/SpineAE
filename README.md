@@ -37,6 +37,8 @@
 
 ## 支持的 Spine 版本
 
+实验性工程导入支持直接选择已保存的 `.spine`，工程需启用一个骨架导出。AE 保留原工程链接，插件用本机已激活的 `Spine.com` 转换临时副本，首次加载需等待编辑器启动。保存后，下次读取会检查文件变化。若未自动找到 Spine，可将环境变量 `SAE_SPINE_CLI` 设为 `Spine.com` 的完整路径。下表列出导出数据的运行库支持。
+
 | 版本线 | 官方运行库 | 格式支持 |
 | --- | --- | --- |
 | `3.5`、`3.6` | `spine-c` | JSON / `.skel` / `.bytes`（含骨骼与网格增量叠加） |
@@ -74,7 +76,7 @@
 
 ### 三步上手
 
-1. **导入骨架**：打开合成后，通过菜单 **文件 → 导入 → 导入 Spine 动画** 选择骨架文件或目录；或打开控制台直接从资源管理器拖入 `.json`、`.skel`、`.bytes`。
+1. **导入骨架**：打开合成后，通过菜单 **文件 → 导入 → 导入 Spine 动画** 选择骨架文件或目录；或打开控制台直接从资源管理器拖入 `.json`、`.skel`、`.bytes` 或 `.spine`。
 2. **调整基础参数**：选中 Spine 主图层，按 `F3` 打开 **效果控件**，可替换文件、切换动画、调节变换与物理参数，或展开「视图」勾选合成参考线。
 3. **打开停靠面板**：在效果控件点击 **打开控制台**，或通过菜单 **窗口 → SpineAE** 打开停靠面板，进行骨骼控制、烘焙、六轨编排、皮肤组合、事件音效、绘制顺序拆层与贴图替换。
 
@@ -99,7 +101,7 @@
 
 ## 渲染节点
 
-渲染节点同样只需在 `Support Files\Plug-ins\` 中安装 `SpineAE.aex`。可直接使用 `aerender.exe`，也可通过 [tools/SpineRender.ps1](tools/SpineRender.ps1) 启动无界面渲染：
+渲染节点需在 `Support Files\Plug-ins\` 中安装 `SpineAE.aex`。若引用 `.spine` 工程，节点上还需安装并激活 Spine。可直接使用 `aerender.exe`，也可通过 [tools/SpineRender.ps1](tools/SpineRender.ps1) 启动无界面渲染：
 
 ```powershell
 .\tools\SpineRender.ps1 -Project 'C:\Projects\main.aep' -Renderer 'C:\Program Files\Adobe\Adobe After Effects\Support Files\aerender.exe' -comp Main

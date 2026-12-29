@@ -15,6 +15,8 @@ struct Dependencies {
     std::set<std::string> images;
 };
 std::vector<uint8_t> read(const fs::path& path, size_t limit = 0);
+std::string projectVersion(const fs::path&,const std::vector<uint8_t>&);
+std::vector<uint8_t> readProject(const std::string& version,const std::vector<uint8_t>&);
 std::string trim(std::string_view v);
 std::string lower(std::string s);
 Dependencies inspectJson(const std::vector<uint8_t>& bytes);

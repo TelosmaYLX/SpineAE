@@ -99,7 +99,7 @@ std::vector<fs::path> discover(const fs::path& folder) {
         if (!f.is_regular_file()) continue;
         auto head = assets::read(f.path(), 8192);
         try {
-            identify(head.data(), head.size());
+            if (assets::projectVersion(f.path(),head).empty()) identify(head.data(), head.size());
             files.push_back(f.path());
         } catch (const std::runtime_error&) { /* unrelated file */ }
     }
@@ -175,13 +175,11 @@ Asset loadAsset(const fs::path& file,const AssetLinks& links) {
         asset.path = files.front();
     }
     auto& bytes = asset.bytes;
+    const auto stamp=_wcsicmp(asset.path.extension().c_str(),L".spine")?0:fileStamp(asset.path);
     bytes = assets::read(asset.path);
-    try { asset.header = identify(bytes.data(), bytes.size()); }
-    catch (...) {
-        if (assets::lower(asset.path.extension().u8string()) == ".spine")
-            throw std::runtime_error(sae::tr("请从 Spine 导出 JSON 或二进制骨架","Export a JSON or binary skeleton from Spine"));
-        throw;
-    }
+    asset.projectVersion=assets::projectVersion(asset.path,bytes);
+    if (!asset.projectVersion.empty()) bytes=assets::readProject(asset.projectVersion,bytes);
+    asset.header = identify(bytes.data(), bytes.size());
     assets::Dependencies deps;
     if (!asset.header.binary) {
         if (bytes[0] == 0xef) bytes.erase(bytes.begin(), bytes.begin() + 3);
@@ -189,11 +187,13 @@ Asset loadAsset(const fs::path& file,const AssetLinks& links) {
     }
     bytes.push_back(0);
     auto atlas = !links.atlas.empty()?assets::parseAtlas(links.atlas):
-        links.images.empty()?assets::chooseAtlas(asset.path,deps):assets::Atlas{};
+        links.images.empty() && asset.projectVersion.empty()?assets::chooseAtlas(asset.path,deps):assets::Atlas{};
     asset.atlas = atlas.path;
     assets::loadTextures(asset, std::move(atlas), deps,links);
     buildMipmaps(asset);
     asset.revision=asset.fileRevision();
+    if (!asset.projectVersion.empty() && fileStamp(asset.path)!=stamp)
+        throw std::runtime_error(tr("读取时工程已更新，请重试","Project changed during loading. Try again."));
     return asset;
 }
 }

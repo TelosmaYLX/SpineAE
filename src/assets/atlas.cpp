@@ -253,7 +253,7 @@ void loadTextures(Asset& asset, Atlas&& atlas, const Dependencies& deps,const As
         }
         return;
     }
-    auto images = relativeImage(dir,deps.folder);
+    auto images = asset.projectVersion.empty()?relativeImage(dir,deps.folder):(dir/fs::u8path(deps.folder)).lexically_normal();
     if (images.empty() || !fs::is_directory(images) || deps.folder.empty()) images = dir / "images";
     auto names = deps.images;
     if (asset.header.binary) for (auto& [name,path]:links.images) names.insert(name);
@@ -290,7 +290,8 @@ namespace sae {
 bool isSpineData(const fs::path& file) {
     try {
         auto bytes=assets::read(file,8192);
-        return !bytes.empty() && (assets::atlasHeader(bytes) || identify(bytes.data(),bytes.size()).binary);
+        return !bytes.empty() && (assets::atlasHeader(bytes) || !assets::projectVersion(file,bytes).empty() ||
+                                  identify(bytes.data(),bytes.size()).binary);
     } catch (const std::exception&) {return false;}
 }
 }

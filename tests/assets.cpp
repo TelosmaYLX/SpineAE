@@ -89,7 +89,7 @@ int wmain(int argc, wchar_t** argv) {
             std::ofstream(images/L"9.png",std::ios::app|std::ios::binary)<<"changed";
             CHECK(revision()!=restored);
             // Synthetic packaging checks: $0 suffix atlas pairing, single-skeleton folder with PMA,
-            // missing texture reporting, and rejecting raw .spine editor project files.
+            // missing texture reporting, and lightweight editor project discovery.
             auto stemDir=dir/L"stem_pair";
             fs::create_directories(stemDir);
             writePng(stemDir/L"unit.png",2,2,red.data());
@@ -111,8 +111,22 @@ int wmain(int argc, wchar_t** argv) {
                    R"("slots":[{"name":"s","bone":"root","attachment":"absent"}],)"
                    R"("skins":[{"name":"default","attachments":{"s":{"absent":{"width":2,"height":2}}}}]})";
             CHECK(!loadAsset(badDir/L"missing.json").missing.empty());
-            auto editorFile=write(L"project.spine","editor-project");
-            expectError([&]{ loadAsset(editorFile); }, "导出");
+            auto editorFile=write(L"project.SPINE","editor-project");
+            CHECK(!isSpineData(editorFile));
+            expectError([&]{ loadAsset(editorFile); }, "版本");
+            // Raw DEFLATE header samples. Discovery never launches the editor.
+            auto projectDir=dir/L"projects";
+            fs::create_directories(projectDir);
+            using namespace std::string_literals;
+            auto project=write(L"projects/工程.SPINE","\xf3\xd8\xa0\xb0\x41\xc1\x44\xcf\x58\xcf\x68\x1b\x23\xa3\x34\x03\x00"s);
+            CHECK(isSpineData(project) && discover(projectDir)==std::vector<fs::path>{project});
+            auto old=write(L"projects/old.spine","\x63\x65\x14\x64\x61\x14\x66\x60\xd7\x64\x04\x00"s);
+            CHECK(isSpineData(old) && discover(projectDir).size()==2);
+            auto pre36=write(L"projects/v35.spine","\xe3\xdc\xa0\xb0\x41\x81\x51\x88\x81\x9f\x91\x91\x9b\x51\x92\x81\x09\x00"s);
+            CHECK(isSpineData(pre36) && discover(projectDir).size()==3);
+            expectError([&]{ loadAsset(projectDir); }, "多个骨架");
+            auto renamed=write(L"rig.spine",R"({"skeleton":{"spine":"3.8.99"},"bones":[{"name":"root"}]})");
+            CHECK(loadAsset(renamed).projectVersion.empty());
             fs::remove_all(dir);
         }
         if (argc < 2) return;

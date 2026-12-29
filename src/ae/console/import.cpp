@@ -31,7 +31,7 @@ A_Err verify(AEIO_BasicData*,AEIO_ModuleSignature,const A_UTF16Char* name,A_Bool
     *ok=supports(name);
     return A_Err_NONE;
 }
-// Skeleton and atlas files are transparent stills. Only the effect draws the rig.
+// Spine data files are transparent stills. Only the effect draws the rig.
 A_Err draw(AEIO_BasicData*,AEIO_InSpecH,const AEIO_DrawSparseFramePB*,PF_EffectWorld* world,AEIO_DrawingFlags* flags) {
     if (world && world->data) {
         for (int y=0;y<world->height;++y)
@@ -80,7 +80,7 @@ void registerData(SPBasicSuite* basic,AEGP_PluginID id) {
     // AEIO_FileExt holds only three letters. Map the full dotted extensions
     // to this AEIO file type so AE can link and collect the original files.
     Input api(basic,kAEGPIOInSuite,kAEGPIOInSuiteVersion4);
-    for (auto ext:{".skel",".atlas",".bytes"})
+    for (auto ext:{".skel",".atlas",".bytes",".spine"})
         SAE_CHECK(api->AEGP_AddAuxExtMap(ext,info.sig,info.create_kind.creator));
 }
 }

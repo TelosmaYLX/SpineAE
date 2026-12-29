@@ -173,7 +173,7 @@ fs::path chooseFile(HWND parent,const wchar_t* folderTitle) {
     ComPtr<IFileOpenDialog> file;
     if (FAILED(CoCreateInstance(CLSID_FileOpenDialog,nullptr,CLSCTX_INPROC_SERVER,IID_PPV_ARGS(&file))))
         throw std::runtime_error(tr("无法打开文件选择器","Cannot open file picker"));
-    COMDLG_FILTERSPEC filters[]={{tr(L"Spine 骨架",L"Spine skeleton"),L"*.json;*.skel;*.bytes"},{tr(L"所有文件",L"All files"),L"*.*"}};
+    COMDLG_FILTERSPEC filters[]={{tr(L"Spine 骨架或工程",L"Spine skeleton or project"),L"*.json;*.skel;*.bytes;*.spine"},{tr(L"所有文件",L"All files"),L"*.*"}};
     if (!folderTitle) file->SetFileTypes(2,filters);
     file->SetOptions(FOS_FORCEFILESYSTEM|(folderTitle?FOS_PICKFOLDERS:FOS_FILEMUSTEXIST)|FOS_PATHMUSTEXIST|FOS_NOCHANGEDIR);
     file->SetTitle(folderTitle?folderTitle:wide(labels::importAnimation()).c_str());

@@ -165,7 +165,7 @@ static AEGP_ItemH importMedia(Library& library,const Comp& parent,Binding& b,con
     std::vector<std::pair<std::wstring,AEGP_ItemH>> sources;
     // A dense skeleton can have a small atlas. AE's JSON property count
     // depends on the skeleton, independently of texture streaming.
-    const bool json=!asset.header.binary;
+    const bool json=!asset.header.binary && asset.projectVersion.empty();
     sources.emplace_back(wide(skeletonName),library.add(asset.path,json));
     if (!asset.atlas.empty()) sources.emplace_back(wide(atlasName),library.add(asset.atlas));
     for (auto& [key,path]:media.links.images) sources.emplace_back(wide(imagePrefix)+wide(key),library.add(path));

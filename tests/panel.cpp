@@ -239,10 +239,11 @@ static void exercise(int width,int height,const fs::path& output) {
     CHECK(GetWindowLongW(root,GWL_EXSTYLE)&WS_EX_ACCEPTFILES);
     dropFiles(root,{L"贴图.png"});
     CHECK(requests.size()==1);
-    dropFiles(root,{L"素材/角色.JSON",L"角色.atlas",L"角色.skel",L"other.bytes"});
-    CHECK(requests.size()==4 && view.locked());
+    dropFiles(root,{L"素材/角色.JSON",L"角色.atlas",L"角色.skel",L"other.bytes",L"素材/工程.SPINE"});
+    CHECK(requests.size()==5 && view.locked());
     CHECK(requests[1].importPath==L"素材/角色.JSON" && requests[2].importPath==L"角色.skel" && requests[3].importPath==L"other.bytes");
-    for (int i=1;i<=3;++i) CHECK(requests[i].command==Command::importFile && !requests[i].layer);
+    CHECK(requests[4].importPath==L"素材/工程.SPINE");
+    for (size_t i=1;i<requests.size();++i) CHECK(requests[i].command==Command::importFile && !requests[i].layer);
     requests.resize(1);
     chooseMenu(3);
     button(Settings);
