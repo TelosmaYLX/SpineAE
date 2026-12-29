@@ -35,7 +35,7 @@ Json inspect(const fs::path& file,bool verify=false,const std::string& skeleton=
             report["actions"].push_back({a.name,a.duration});
             for (auto& e:a.events) report["events"].push_back({a.name,e.name,e.time});
         }
-        Timeline tl(rig,{});
+        Timeline tl(rig,initialPlayback(*source));
         auto player=source->checkout();
         auto frame=player.sample(tl,0.31);
         report["draws"]=frame.draw_count;

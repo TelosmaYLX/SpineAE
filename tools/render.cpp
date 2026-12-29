@@ -14,6 +14,7 @@ int renderFile(int argc,wchar_t** argv) {
         auto source=openSource(argv[2],0,links);
         auto& rig=source->rig();
         Playback playback;
+        playback.hiddenSlots=initialPlayback(*source).hiddenSlots;
         double seconds=argc>4?std::stod(argv[4]):.3;
         if (argc>5 && *argv[5]) playback.tracks[0].actions={{0,fs::path(argv[5]).u8string()}};
         int w=argc>6?std::stoi(argv[6]):960, h=argc>7?std::stoi(argv[7]):720;

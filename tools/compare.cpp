@@ -66,6 +66,8 @@ Json compareProject(const fs::path& file,const fs::path& reference,const std::st
         if ((p<0)!=(q<0) || (p>=0 && a.bones[p].name!=b.bones[q].name)) issue("parent "+bone.name);
     }
     auto settings=initialPlayback(*exported);
+    auto hidden=initialPlayback(*project).hiddenSlots;
+    if (hidden!=settings.hiddenSlots) issue("slot visibility");
     settings.tracks[0].loop=Curve(0);
     auto left=project->checkout(),right=exported->checkout();
     auto sample=[&](const std::string& action,double time) {
@@ -73,7 +75,9 @@ Json compareProject(const fs::path& file,const fs::path& reference,const std::st
         settings.tracks[0].enabled=Curve(action.empty()?0:1);
         settings.tracks[0].actions.clear();
         if (!action.empty()) settings.tracks[0].actions={{0,action}};
-        auto x=left.sample(Timeline(a,settings),time);
+        auto native=settings;
+        native.hiddenSlots=hidden;
+        auto x=left.sample(Timeline(a,native),time);
         auto y=right.sample(Timeline(b,settings),time);
         Json row={{"action",action},{"time",time},{"skin",settings.skins},{"draws",{x.draw_count,y.draw_count}}};
         double worst=0;

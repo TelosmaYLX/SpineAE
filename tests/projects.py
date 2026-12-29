@@ -107,6 +107,25 @@ with subprocess.Popen([sys.argv[1], "--batch", "--verify"], stdin=subprocess.PIP
             target.write_bytes(compress(preset))
             assert inspect(process, target) == expected[0]
 
+            # Slot 13 holds a signed preview frame. Frame 104 spans two bytes.
+            # The following visibility flag still belongs to this slot.
+            modern = zlib.decompress(projects[-1].read_bytes(), -15)
+            slot = bytes.fromhex("0f 3d aa aa ab 0d 01 03 01 08")
+            assert modern.count(slot) == 2
+            hidden = modern.replace(slot, bytes.fromhex("0f 3d aa aa ab 0d d0 01 03 00 08"), 1)
+            target.write_bytes(compress(hidden))
+            ref = fixtures / "exports" / versions[-1] / "4.3-multi.json"
+            args = [sys.argv[1], "--compare", target]
+            mismatch = json.loads(subprocess.check_output(args + [ref]))
+            assert mismatch["issues"] == ["slot visibility"], mismatch
+            data = json.loads(ref.read_bytes())
+            next(s for s in data["slots"] if s["name"] == "head")["visible"] = False
+            reference = target.with_suffix(".json")
+            reference.write_text(json.dumps(data), encoding="utf8")
+            matched = json.loads(subprocess.check_output(args + [reference]))
+            assert not matched["issues"] and all(s["draws"] == [1, 1] and s["mae"] == 0
+                                                 for s in matched["samples"]), matched
+
             # The 32x32 loose PNG supersedes the old 16x16 size in the project.
             size = bytes.fromhex("0b 42 00 00 00 0c 42 00 00 00")
             assert rig.count(size) == 1

@@ -16,7 +16,9 @@ bool skinField(Reader& r,Node& n,int tag) {
         case 0: return object(11);
         case 1: return text();
         case 2: return object(12);
-        case 3: case 6: case 12: case 13: return flag();
+        case 3: case 6: case 12: return flag();
+        // Editor sequence preview index (-1 or a frame), independent of setup.
+        case 13: return integer();
         case 4: case 5: case 8: case 9: case 10: case 11: case 16: return object();
         case 7: case 14: return object(Enum);
         case 15: return number();
@@ -266,6 +268,7 @@ void skins(Reader& r,Node& skeleton,Json& out) {
     for(auto* n:skeleton.list(13)) {
         if(!n || n->type!=13 || !n->ref(2)) r.fail();
         Json slot={{"name",n->name()},{"bone",n->ref(2)->name()}};
+        if(r.line>=43 && n->get(3)==false) slot["visible"]=false;
         color(slot,*n,5);
         if(n->get(12)==true && n->ref(11))
             slot["dark"]=n->ref(11)->value.get<std::string>().substr(0,6);
