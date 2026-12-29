@@ -332,14 +332,14 @@ void View::update(ConsoleState next) {
     }
     bool sameLayer=state.compId==next.compId && state.layer==next.layer;
     bool changed=!sameLayer || state.binding.file.empty()!=next.binding.file.empty();
-    bool replace=sameLayer && state.binding.file!=next.binding.file;
+    bool replace=sameLayer && (state.binding.file!=next.binding.file || state.binding.skeleton!=next.binding.skeleton);
     if (changed) pinned=false;
-    if (changed || state.layerName!=next.layerName || state.version!=next.version || state.binding.file!=next.binding.file) {
+    if (changed || state.layerName!=next.layerName || state.version!=next.version || replace) {
         state.version=next.version;
         state.layerName=next.layerName;
         InvalidateRect(get(LockTarget),nullptr,false);
     }
-    bool source=changed || state.binding.file!=next.binding.file || state.revision!=next.revision || state.binding.generation!=next.binding.generation ||
+    bool source=changed || replace || state.revision!=next.revision || state.binding.generation!=next.binding.generation ||
                 bool(state.rig)!=bool(next.rig);
     if (source) {
         hasAudio=next.rig && std::any_of(next.rig->actions.begin(),next.rig->actions.end(),[](const Action& a) {

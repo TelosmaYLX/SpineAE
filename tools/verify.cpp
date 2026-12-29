@@ -59,7 +59,9 @@ bool verifyFrame(const std::shared_ptr<Source>& source) {
     if (!(expected==concurrent.get())) throw std::runtime_error("并发不一致");
     sequential.sample(tl,1.27);
     if (!(expected==draw(sequential,*source,tl,t))) throw std::runtime_error("倒退不一致");
-    auto reload=std::make_shared<Source>(loadAsset(source->asset().path));
+    AssetLinks links;
+    links.skeleton=source->asset().skeleton;
+    auto reload=std::make_shared<Source>(loadAsset(source->asset().path,links));
     auto reloaded=reload->checkout();
     if (!(expected==draw(reloaded,*reload,Timeline(reload->rig(),playback),t)))
         throw std::runtime_error("重载不一致");

@@ -57,13 +57,15 @@ static void resetArrangement(Instance& fx,const Binding& before,bool resetTiming
 }
 
 static bool updateAsset(Instance& fx,const fs::path& file,const ChooseMode& choose,const Review& review,
-                        std::optional<bool> importToAE=std::nullopt) {
+                        std::optional<bool> importToAE=std::nullopt,const std::string& skeleton={}) {
     bool reload=file.empty();
     auto& h=fx.host;
     Comp comp(h,fx.layer);
     auto before=fx.read();
     if (reload && !before.media.empty()) refreshMedia(h.basic,h.id,MediaScan::force);
-    auto source=reload?boundSource(before,true):openSource(file,before.generation+1);
+    AssetLinks selection;
+    selection.skeleton=skeleton;
+    auto source=reload?boundSource(before,true):openSource(file,before.generation+1,selection);
     auto& rig=source->rig();
     auto mode=ReplaceMode::keep;
     if (!reload && !before.file.empty()) {
@@ -73,12 +75,19 @@ static bool updateAsset(Instance& fx,const fs::path& file,const ChooseMode& choo
     if (mode==ReplaceMode::cancel) return false;
     const bool link=reload?!before.media.empty():importToAE.value_or(autoImportMedia());
     auto applyMedia=[&](Binding& target) {
+        bool rename=false;
+        if (!before.file.empty() && (!before.skeleton.empty() || !target.skeleton.empty()) && assetTitle(before)!=assetTitle(target)) {
+            AEGP_MemHandle name=nullptr;
+            SAE_CHECK(h.layers->AEGP_GetLayerName(h.id,fx.layer,&name,nullptr));
+            rename=takeText(h.basic,name)==assetTitle(before);
+        }
         if (link) bindMedia(fx,target,source->asset());
         else {
             refreshColor(h.basic,h.id,comp.comp);
             source->asset().warmTextures(*workingSpace(),Alpha::automatic);
             detachMedia(fx);
         }
+        if (rename) SAE_CHECK(h.layers->AEGP_SetLayerName(fx.layer,unicode(assetTitle(target))));
     };
     if (before.file.empty() || mode==ReplaceMode::restart) {
         // Validate the new default pose before touching the old arrangement.
@@ -190,8 +199,8 @@ bool reload(Instance& fx,const Review& review) {
 }
 
 bool replaceFile(Instance& fx,const fs::path& file,const ChooseMode& choose,const Review& review,
-                 std::optional<bool> importToAE) {
-    return !file.empty() && updateAsset(fx,file,choose,review,importToAE);
+                 std::optional<bool> importToAE,const std::string& skeleton) {
+    return !file.empty() && updateAsset(fx,file,choose,review,importToAE,skeleton);
 }
 
 void clearFile(Instance& fx) {

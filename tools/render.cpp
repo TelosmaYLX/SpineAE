@@ -8,8 +8,10 @@
 using namespace sae;
 int renderFile(int argc,wchar_t** argv) {
     try {
-        if (argc<4) throw std::runtime_error("spinecheck render <file> <out.png> [seconds] [action] [width] [height] [AA] [skin]");
-        auto source=openSource(argv[2]);
+        if (argc<4) throw std::runtime_error("spinecheck render <file> <out.png> [seconds] [action] [width] [height] [AA] [skin] [skeleton]");
+        AssetLinks links;
+        if (argc>10) links.skeleton=fs::path(argv[10]).u8string();
+        auto source=openSource(argv[2],0,links);
         auto& rig=source->rig();
         Playback playback;
         double seconds=argc>4?std::stod(argv[4]):.3;

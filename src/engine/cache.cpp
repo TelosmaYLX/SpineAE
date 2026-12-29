@@ -18,18 +18,21 @@ std::wstring normPath(const fs::path& p) {
 struct NormLinks {
     std::wstring atlas;
     std::map<std::string,std::wstring> images;
-    bool empty() const { return atlas.empty() && images.empty(); }
-    bool operator==(const NormLinks& o) const { return atlas==o.atlas && images==o.images; }
-    bool operator<(const NormLinks& o) const { return std::tie(atlas,images)<std::tie(o.atlas,o.images); }
+    std::string skeleton;
+    bool autoPaired() const { return atlas.empty() && images.empty(); }
+    bool operator==(const NormLinks& o) const { return skeleton==o.skeleton && atlas==o.atlas && images==o.images; }
+    bool operator<(const NormLinks& o) const { return std::tie(skeleton,atlas,images)<std::tie(o.skeleton,o.atlas,o.images); }
 };
 NormLinks normLinks(const AssetLinks& links) {
     NormLinks out;
+    out.skeleton=links.skeleton;
     out.atlas=normPath(links.atlas);
     for (auto& [key,path] : links.images) out.images.emplace(key,normPath(path));
     return out;
 }
-NormLinks effectiveLinks(const Asset& asset) {
+NormLinks effectiveLinks(const Asset& asset,const std::string& skeleton) {
     NormLinks out;
+    out.skeleton=skeleton;
     out.atlas=normPath(asset.atlas);
     for (auto& tex : asset.textures)
         if (!tex.path.empty() && tex.available()) out.images.emplace(tex.key,normPath(tex.path));
@@ -73,8 +76,8 @@ std::shared_ptr<Source> openSource(const fs::path& path,uint64_t generation,cons
     auto reqLinks=normLinks(links);
     FlightKey flightKey{reqPath,reqLinks,generation};
     auto match=[&](const Entry& e) {
-        if (e.generation!=generation) return false;
-        if (reqLinks.empty()) return e.autoPaired && (e.path==reqPath || e.requestPath==reqPath);
+        if (e.generation!=generation || e.links.skeleton!=reqLinks.skeleton) return false;
+        if (reqLinks.autoPaired()) return e.autoPaired && (e.path==reqPath || e.requestPath==reqPath);
         return e.path==reqPath && e.links==reqLinks;
     };
 
@@ -135,19 +138,19 @@ std::shared_ptr<Source> openSource(const fs::path& path,uint64_t generation,cons
         if (!error && pool.epoch==startEpoch) {
             auto& asset=source->asset();
             auto actualPath=normPath(asset.path);
-            auto actualLinks=reqLinks.empty()?effectiveLinks(asset):reqLinks;
+            auto actualLinks=reqLinks.autoPaired()?effectiveLinks(asset,reqLinks.skeleton):reqLinks;
             auto& entries=pool.entries;
             for (auto it=entries.begin();it!=entries.end();) {
-                bool same=it->generation==generation &&
+                bool same=it->generation==generation && it->links.skeleton==reqLinks.skeleton &&
                     ((it->path==actualPath && it->links==actualLinks) ||
-                     (reqLinks.empty() && it->autoPaired && (it->path==actualPath || it->requestPath==reqPath)));
+                     (reqLinks.autoPaired() && it->autoPaired && (it->path==actualPath || it->requestPath==reqPath)));
                 if (same) {
                     auto next=std::next(it);
                     retired.splice(retired.end(),entries,it);
                     it=next;
                 } else ++it;
             }
-            entries.push_front({actualPath,reqPath,std::move(actualLinks),reqLinks.empty(),generation,source});
+            entries.push_front({actualPath,reqPath,std::move(actualLinks),reqLinks.autoPaired(),generation,source});
             // Region residency changes on every draw. Account it separately
             // so adding another layer doesn't throw away whole animated rigs.
             constexpr size_t budget=512ull*1024*1024;

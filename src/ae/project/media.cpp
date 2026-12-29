@@ -136,6 +136,12 @@ std::map<fs::path,A_long> importSounds(const Session& h,const fs::path& skeleton
     return ids;
 }
 
+std::wstring assetTitle(const Binding& b) {
+    auto title=b.file.stem().wstring();
+    if (!b.skeleton.empty()) title+=L" ["+wide(b.skeleton)+L"]";
+    return title;
+}
+
 static AEGP_ItemH importMedia(Library& library,const Comp& parent,Binding& b,const Asset& asset,int width,int height) {
     auto& h=parent.host;
     refreshColor(h.basic,h.id,parent.comp);
@@ -172,7 +178,7 @@ static AEGP_ItemH importMedia(Library& library,const Comp& parent,Binding& b,con
 
     AEGP_CompH comp=nullptr;
     A_Ratio aspect{1,1},rate{A_long(parent.frame.scale),A_u_long(parent.frame.value)};
-    auto title=asset.path.stem().wstring();
+    auto title=assetTitle(b);
     SAE_CHECK(h.comps->AEGP_CreateComp(library.folder,unicode(title),width,height,&aspect,&sourceDuration,&rate,&comp));
     AEGP_ItemH item=nullptr;
     SAE_CHECK(h.comps->AEGP_GetItemFromComp(comp,&item));
@@ -232,40 +238,53 @@ static AEGP_ItemH findSolid(const Session& h,int width,int height) {
     return nullptr;
 }
 
-int importAsset(const Session& h,const fs::path& file,std::vector<std::string>* missing,std::optional<bool> importToAE) {
+int importAsset(const Session& h,const fs::path& file,std::vector<std::string>* missing,
+                std::optional<bool> importToAE,const std::vector<std::string>& skeletons) {
     Comp comp(h);
     auto path=fs::absolute(file).lexically_normal();
-    if (!importToAE.value_or(autoImportMedia())) {
-        auto source=openSource(path,1);
-        refreshColor(h.basic,h.id,comp.comp);
-        source->asset().warmTextures(*workingSpace(),Alpha::automatic);
-        Binding b;
-        b.attach(*source,true);
-        if (missing) *missing=source->rig().missing;
-        auto solid=findSolid(h,comp.width,comp.height);
-        Undo undo(h,labels::importAnimation());
-        auto fx=Instance::create(comp,b.file.stem().wstring(),solid);
+    const bool link=importToAE.value_or(autoImportMedia());
+    // Parse every selected rig before writing layers. AE can prepare JSON
+    // footage on its main thread while the engine loads the source.
+    struct Import {
+        std::shared_ptr<Source> source;
+        Binding binding;
+    };
+    auto loading=std::async(link?std::launch::async:std::launch::deferred,[&] {
+        std::vector<Import> ready;
+        for (auto& name:skeletons) {
+            AssetLinks links;
+            links.skeleton=name;
+            auto source=openSource(path,1,links);
+            ready.push_back({source,{}});
+            ready.back().binding.attach(*source,true);
+        }
+        return ready;
+    });
+    std::optional<Library> library;
+    if (link) {
+        library.emplace(h);
+        if (!_wcsicmp(path.extension().c_str(),L".json")) library->prepare(path);
+    }
+    auto ready=loading.get();
+    if (missing) missing->clear();
+    if (!link) refreshColor(h.basic,h.id,comp.comp);
+    for (auto& [source,b]:ready) {
+        if (!link) source->asset().warmTextures(*workingSpace(),Alpha::automatic);
+        if (missing) for (auto& image:source->rig().missing)
+            missing->push_back(b.skeleton.empty()?image:b.skeleton+" / "+image);
+    }
+    auto solid=link?nullptr:findSolid(h,comp.width,comp.height);
+    Undo undo(h,labels::importAnimation());
+    int id=0;
+    for (auto& [source,b]:ready) {
+        auto item=link?importMedia(*library,comp,b,source->asset(),comp.width,comp.height):solid;
+        auto fx=Instance::create(comp,assetTitle(b),item);
         fx->write(b);
         if (!source->rig().physics.empty()) bindWorld(*fx);
         comp.select(fx->layer);
-        return h.layerId(fx->layer);
+        id=h.layerId(fx->layer);
     }
-    // AE parses the original JSON on the main thread. Load the rig and textures
-    // concurrently, joining before the undo group or any project writes.
-    auto loading=std::async(std::launch::async,[&]{return openSource(path,1);});
-    Library library(h);
-    if (!_wcsicmp(path.extension().c_str(),L".json")) library.prepare(path);
-    auto source=loading.get();
-    Binding b;
-    b.attach(*source,true);
-    if (missing) *missing=source->rig().missing;
-    Undo undo(h,labels::importAnimation());
-    auto item=importMedia(library,comp,b,source->asset(),comp.width,comp.height);
-    auto fx=Instance::create(comp,b.file.stem().wstring(),item);
-    fx->write(b);
-    if (!source->rig().physics.empty()) bindWorld(*fx);
-    comp.select(fx->layer);
-    return h.layerId(fx->layer);
+    return id;
 }
 
 void bindMedia(Instance& fx,Binding& b,const Asset& asset) {

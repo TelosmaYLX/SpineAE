@@ -19,7 +19,7 @@ std::shared_ptr<const BonePreview> BonePreview::begin(const Binding& b,int layer
     edit.slot=driver->slot;
     std::lock_guard lock(previewMutex);
     auto key=b.media.empty()?b.file.u8string():b.media;
-    auto held=std::make_shared<const BonePreview>(BonePreview{edit,layer,std::move(key),bone,nextPreview++});
+    auto held=std::make_shared<const BonePreview>(BonePreview{edit,layer,std::move(key),bone,b.skeleton,nextPreview++});
     active=held;
     return held;
 }
@@ -29,7 +29,7 @@ std::optional<BonePreview> BonePreview::current(const Binding& b,double time,dou
     std::lock_guard lock(previewMutex);
     auto held=active.lock();
     auto key=b.media.empty()?b.file.u8string():b.media;
-    if (!held || held->media!=key || (b.owner && held->layer!=b.owner)) return {};
+    if (!held || held->media!=key || held->skeleton!=b.skeleton || (b.owner && held->layer!=b.owner)) return {};
     double offset=time-held->change.time;
     if (std::abs(offset)>1e-5 && (offset<std::min(open,close)-1e-5 || offset>std::max(open,close)+1e-5)) return {};
     // The expression slot survives Ctrl+D. Its AE layer reference may have

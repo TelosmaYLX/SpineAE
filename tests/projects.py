@@ -29,6 +29,14 @@ def inspect(process, path):
 fixtures = Path(__file__).with_suffix("")
 versions = ["3.7.94", "3.8.99", "4.0.64", "4.1.24", "4.2.43", "4.3.26"]
 bundled = len(sys.argv) == 2
+if bundled:
+    pair = fixtures / "multi" / "pair.spine"
+    names = json.loads(subprocess.check_output([sys.argv[1], "--skeletons", pair]))
+    assert names == ["kite", "星星"]
+    for name, action in zip(names, (["glide", 1.0], ["旋转", 1.5])):
+        report = json.loads(subprocess.check_output([sys.argv[1], "--skeleton", name, pair]))
+        assert report["skeleton"] == name and report["actions"] == [action]
+        assert report["visible"] and not report["missing"]
 projects = sorted(fixtures.glob("*.spine")) if bundled else [Path(arg).resolve(strict=True) for arg in sys.argv[2:]]
 if len(projects) < 2:
     raise SystemExit("Usage: python tests/projects.py spinecheck.exe [first.spine second.spine ...]")

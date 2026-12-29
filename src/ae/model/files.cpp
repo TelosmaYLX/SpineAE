@@ -43,34 +43,37 @@ bool assetNeedsLinks(const Asset& asset,const AssetLinks& links) {
         if (!tex.path.empty() && fs::is_regular_file(tex.path) && !links.images.count(tex.key)) return true;
     return false;
 }
-fs::path FilePlan::add(const Binding& b,const fs::path& current,const AssetLinks& links) {
+FileKey FilePlan::add(const Binding& b,const fs::path& current,AssetLinks links) {
     if (b.owner || b.file.empty()) return {};
     const bool linked=!b.media.empty();
     const bool missing=linked && current.empty();
-    const auto& file=current.empty()?b.file:current;
-    auto& g=groups[file];
+    FileKey key{current.empty()?b.file:current,b.skeleton};
+    auto& g=groups[key];
     g.missingSource|=missing;
     if (!linked || missing) ++g.unimported;
     const bool trackLinks=linked || !links.atlas.empty() || !links.images.empty();
     if (trackLinks && !missing) {
+        links.skeleton=b.skeleton;
         if (g.hasLinks && !(g.links==links)) g.conflict=true;
-        g.links=links;
+        g.links=std::move(links);
         g.hasLinks=true;
     }
     g.references.push_back(b);
-    return file;
+    return key;
 }
 void FilePlan::inspect(Command command,const fs::path& folder) {
     bool relink=command==Command::relinkFiles;
     bool collect=command==Command::collectFiles;
-    std::map<fs::path,int> sources;
-    for (auto& [file,g]:groups) ++sources[file.filename()];
+    // Two rigs in the same project point to one unambiguous relocation target.
+    std::map<fs::path,std::set<fs::path>> sources;
+    for (auto& [key,g]:groups) sources[key.path.filename()].insert(key.path);
     std::map<fs::path,std::vector<fs::path>> matches;
     if (relink) {
         for (auto& entry:fs::recursive_directory_iterator(folder,fs::directory_options::skip_permission_denied))
             if (sources.count(entry.path().filename()) && entry.is_regular_file()) matches[entry.path().filename()].push_back(entry.path());
     }
-    for (auto& [file,g]:groups) {
+    for (auto& [key,g]:groups) {
+        const auto& file=key.path;
         g.ready=false;
         g.target.clear();
         if (g.conflict) {g.status=tr("同一骨架引用了不同素材，请单独替换","Skeleton uses different assets. Replace individually.");continue;}
@@ -78,7 +81,7 @@ void FilePlan::inspect(Command command,const fs::path& folder) {
             bool pending=g.needsImport || g.unimported>0 || g.missingSource;
             try {
                 if (!fs::is_regular_file(file)) throw std::runtime_error(tr("找不到骨架","Skeleton not found"));
-                Source source(loadAsset(file,(!pending && g.hasLinks)?g.links:AssetLinks{}));
+                Source source(loadAsset(file,(!pending && g.hasLinks)?g.links:key.diskLinks()));
                 if (!pending && assetNeedsLinks(source.asset(),g.links)) pending=true;
                 auto count=existingFileCount(source.asset());
                 g.ready=true;
@@ -102,11 +105,11 @@ void FilePlan::inspect(Command command,const fs::path& folder) {
         if (relink) {
             auto& found=matches[file.filename()];
             if (found.empty()) {g.status=tr("未找到同名文件","No matching filename");continue;}
-            if (found.size()!=1 || sources[file.filename()]!=1) {g.status=tr("存在同名素材，请单独替换","Duplicate filenames. Replace individually.");continue;}
+            if (found.size()!=1 || sources[file.filename()].size()!=1) {g.status=tr("存在同名素材，请单独替换","Duplicate filenames. Replace individually.");continue;}
             path=found.front();
         }
         try {
-            auto count=inspectFile(path,g.references,relink?AssetLinks{}:g.links);
+            auto count=inspectFile(path,g.references,(relink || !g.hasLinks)?key.diskLinks():g.links);
             if (relink) g.target=path;
             g.ready=true;
             g.status=tr("完整 · ","Ready · ")+std::to_string(count)+tr(" 个文件"," files");

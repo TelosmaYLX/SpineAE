@@ -7,10 +7,13 @@ using namespace sae;
 using Json=nlohmann::json;
 bool verifyFrame(const std::shared_ptr<Source>& source);
 namespace {
-Json inspect(const fs::path& file,bool verify=false) {
+Json inspect(const fs::path& file,bool verify=false,const std::string& skeleton={}) {
     Json report={{"path",file.u8string()}};
     try {
-        Asset a=loadAsset(file);
+        AssetLinks links;
+        links.skeleton=skeleton;
+        Asset a=loadAsset(file,links);
+        if (!a.skeleton.empty()) report["skeleton"]=a.skeleton;
         report["version"]=a.header.tag;
         report["format"]=a.projectVersion.empty()?(a.header.binary?"binary":"json"):"project";
         if (!a.projectVersion.empty()) report["projectVersion"]=a.projectVersion;
@@ -53,11 +56,20 @@ int wmain(int argc,wchar_t** argv) {
                 .dump(-1,' ',false,Json::error_handler_t::replace) << std::endl;
         return 0;
     }
-    if (argc==2) {
-        auto report=inspect(argv[1]);
+    if (argc==3 && std::wstring(argv[1])==L"--skeletons") {
+        try {
+            std::cout << Json(projectSkeletons(argv[2])).dump() << '\n';
+            return 0;
+        } catch (const std::exception& e) {
+            std::cerr << e.what() << '\n';
+            return 1;
+        }
+    }
+    if (argc==2 || (argc==4 && std::wstring(argv[1])==L"--skeleton")) {
+        auto report=argc==2?inspect(argv[1]):inspect(argv[3],true,fs::path(argv[2]).u8string());
         std::cout << report.dump(2,' ',false,Json::error_handler_t::replace) << '\n';
         return report.contains("error")?1:0;
     }
-    std::cerr << "spinecheck <skeleton> | --batch\n";
+    std::cerr << "spinecheck <file> | --batch [--verify] | --skeletons <project> | --skeleton <name> <project>\n";
     return 2;
 }

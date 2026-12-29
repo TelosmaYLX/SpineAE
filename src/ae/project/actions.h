@@ -6,16 +6,17 @@
 namespace sae::ae::project {
 int manageFiles(const Session&,Command,const fs::path&,const std::function<bool(const std::wstring&,bool)>&,
                 std::optional<bool> importToAE=std::nullopt);
+std::wstring assetTitle(const Binding&);
 void bindMedia(Instance&,Binding&,const Asset&);
 void detachMedia(Instance&);
 void replaceSource(Instance&,AEGP_ItemH);
 int importAsset(const Session&,const fs::path& file,std::vector<std::string>* missing=nullptr,
-                std::optional<bool> importToAE=std::nullopt);
+                std::optional<bool> importToAE=std::nullopt,const std::vector<std::string>& skeletons={""});
 using Review=std::function<bool(AssetUpdate&)>;
 bool reload(Instance&,const Review& review={});
 using ChooseMode=std::function<ReplaceMode(const fs::path&,const fs::path&)>;
 bool replaceFile(Instance&,const fs::path& file,const ChooseMode&,const Review& review={},
-                 std::optional<bool> importToAE=std::nullopt);
+                 std::optional<bool> importToAE=std::nullopt,const std::string& skeleton={});
 void clearFile(Instance&);
 void insertAction(Instance&,const std::string& name,size_t track=0);
 bool unusedOverlay(Instance&,size_t track);

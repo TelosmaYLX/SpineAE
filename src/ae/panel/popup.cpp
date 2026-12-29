@@ -294,6 +294,22 @@ int Menu::show(HWND owner,POINT anchor,bool alignRight,int minWidth,int above) c
     Popup menu{items,anchor,alignRight,minWidth,above};
     return int(theme::modal(owner,Popup::proc,&menu));
 }
+
+std::vector<std::string> chooseSkeletons(HWND parent,const std::vector<std::string>& names,bool allowAll) {
+    if (names.size()<2) return names;
+    auto menu=Menu::choices(names,-1);
+    menu.items.insert(menu.items.begin(),{MF_GRAYED,0,tr(L"选择骨架",L"Choose skeleton")});
+    int all=int(names.size())+1;
+    if (allowAll) {
+        menu.add(MF_SEPARATOR,0,nullptr);
+        menu.add(0,all,tr(L"导入全部",L"Import all"));
+    }
+    POINT p{};GetCursorPos(&p);
+    int id=menu.show(parent,p);
+    if (allowAll && id==all) return names;
+    if (id<=0 || id>=all) return {};
+    return {names[id-1]};
+}
 }
 
 // Implement the host's synchronous choice prompt without bringing the AE SDK into the UI.

@@ -65,6 +65,15 @@ void menuAfter(const char* name,HWND base=nullptr) {
 void windows() {
     closeAfter("replace");
     CHECK(chooseReplacement(nullptr,L"Character_A.json",L"Character_B.skel")==ReplaceMode::cancel);
+    schedule([](HWND w) {
+        wchar_t text[100]{};
+        GetDlgItemTextW(w,12,text,100);
+        CHECK(std::wstring(text)==L"pair.spine [kite]");
+        GetDlgItemTextW(w,13,text,100);
+        CHECK(std::wstring(text)==L"pair.spine [星星]");
+        SendDlgItemMessageW(w,IDOK,BM_CLICK,0,0);
+    });
+    CHECK(chooseReplacement(nullptr,L"pair.spine",L"pair.spine","kite","星星")==ReplaceMode::keep);
     std::wstring name=L"Character_A head";
     schedule([](HWND w) {
         SetDlgItemTextW(w,50,L"  头部  ");
@@ -214,6 +223,24 @@ void menus() {
     Menu::choices({"完整角色","body","weapon_R","front_fx","hand_R"},2).show(nullptr,p);
     menuAfter("files");
     Menu::choices({"Character_A.json","Character_B.skel","Weapon.json"},-1).show(nullptr,p);
+    const std::vector<std::string> skeletons={"Hero","武器／剑","Effects"};
+    CHECK(chooseSkeletons(nullptr,{},true).empty());
+    CHECK(chooseSkeletons(nullptr,{"Hero"},false)==std::vector<std::string>{"Hero"});
+    menuAfter("skeletons");
+    CHECK(chooseSkeletons(nullptr,skeletons,true).empty());
+    schedule([](HWND w){
+        SendMessageW(w,WM_CHAR,L'武',0);
+        SendMessageW(w,WM_KEYDOWN,VK_RETURN,0);
+    });
+    CHECK(chooseSkeletons(nullptr,skeletons,true)==std::vector<std::string>{"武器／剑"});
+    auto last=[](HWND w){
+        SendMessageW(w,WM_KEYDOWN,VK_END,0);
+        SendMessageW(w,WM_KEYDOWN,VK_RETURN,0);
+    };
+    schedule(last);
+    CHECK(chooseSkeletons(nullptr,skeletons,true)==skeletons);
+    schedule(last);
+    CHECK(chooseSkeletons(nullptr,skeletons,false)==std::vector<std::string>{"Effects"});
     std::vector<std::string> names(160,"Action");
     names[142]="Target";
     schedule([](HWND w){

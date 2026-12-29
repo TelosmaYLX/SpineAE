@@ -897,6 +897,32 @@ int wmain(int argc,wchar_t** argv) {
             // Save a different editor project to the same path without purging
             // the cache. Existing players must retain the old graph.
             auto projects=fs::path(__FILE__).parent_path()/"projects";
+            auto pair=projects/"multi"/"pair.spine";
+            CHECK(projectSkeletons(pair)==std::vector<std::string>({"kite","星星"}));
+            AssetLinks kite,star;
+            kite.skeleton="kite";
+            star.skeleton="星星";
+            auto other=std::async(std::launch::async,[&]{return openSource(pair,1,star);});
+            auto a=openSource(pair,1,kite);
+            auto b=other.get();
+            CHECK(a!=b && a->asset().revision!=b->asset().revision);
+            CHECK(openSource(pair,1,kite)==a && openSource(pair,1,star)==b);
+            CHECK(a->rig().actions.at(0).name=="glide" && b->rig().actions.at(0).name=="旋转");
+            CHECK(a->rig().missing.empty() && b->rig().missing.empty());
+            for (auto& tex:a->asset().textures) kite.images[tex.key]=tex.path;
+            CHECK(openSource(pair,1,kite)==a);
+            auto named=dir/"kite.spine";
+            fs::copy_file(pair,named);
+            auto implicit=openSource(named);
+            CHECK(implicit->asset().skeleton=="kite" && openSource(named)==implicit);
+            auto priorStar=openSource(named,1,star);
+            fs::copy_file(projects/"multi"/"reverse.spine",named,fs::copy_options::overwrite_existing);
+            CHECK(projectSkeletons(named)==std::vector<std::string>({"星星","kite"}));
+            auto reordered=openSource(named,1,star);
+            CHECK(reordered!=priorStar && reordered->rig().actions.at(0).name=="旋转");
+            CHECK(openSource(named)->rig().actions.at(0).name=="glide");
+            fs::copy_file(projects/"3.7-anim.spine",named,fs::copy_options::overwrite_existing);
+            expectError([&]{openSource(named,1,star);},"星星");
             fs::copy(projects/"images",dir/"images",fs::copy_options::recursive);
             auto project=dir/L"rig.spine";
             fs::copy_file(projects/"3.7-anim.spine",project);

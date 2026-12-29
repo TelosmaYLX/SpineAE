@@ -129,6 +129,7 @@ void fileManagement() {
     CHECK(direct.media.empty());
     auto decodedDirect=Binding::decode(direct.encode());
     CHECK(decodedDirect.media.empty() && decodedDirect.file==direct.file);
+    CHECK(decodedDirect.skeleton.empty() && direct.encode().find("\"skeleton\"")==std::string::npos);
     // BonePreview separates different direct-disk files even when both have empty media.
     Binding directA=direct,directB=direct;
     directA.boneDrivers.push_back({"joint",11,0});
@@ -137,6 +138,47 @@ void fileManagement() {
     auto holdPreview=BonePreview::begin(directA,1,"joint",{Grip::move,11,0,{0,0},{10,0}});
     CHECK(holdPreview && BonePreview::current(directA,0,0,0) && !BonePreview::current(directB,0,0,0));
     holdPreview.reset();
+
+    // Independent selections of the same project must survive save, collect and relink.
+    auto pair=fs::path(__FILE__).parent_path()/"projects"/"multi"/"pair.spine";
+    auto bindRig=[&](const std::string& name) {
+        AssetLinks selected;
+        selected.skeleton=name;
+        Binding saved;
+        saved.attach(*openSource(pair,0,selected),true);
+        auto restored=Binding::decode(saved.encode());
+        CHECK(restored.skeleton==name);
+        return restored;
+    };
+    auto kite=bindRig("kite"),star=bindRig("星星");
+    FilePlan rigs;
+    auto kiteKey=rigs.add(kite,{});
+    star.media="SpineAE/shared";
+    auto starKey=rigs.add(star,star.file);
+    auto& kg=rigs.groups.at(kiteKey);
+    auto& sg=rigs.groups.at(starKey);
+    CHECK(rigs.groups.size()==2 && sg.links.skeleton==star.skeleton);
+    rigs.inspect(Command::checkFiles,{});
+    CHECK(kg.ready && sg.ready);
+    rigs.inspect(Command::collectFiles,{});
+    CHECK(kg.ready && kg.needsImport && sg.ready && sg.needsImport);
+    auto moved=root/"moved";
+    fs::copy(pair.parent_path(),moved,fs::copy_options::recursive);
+    rigs.inspect(Command::relinkFiles,moved);
+    CHECK(kg.ready && sg.ready && kg.target==moved/"pair.spine" && sg.target==kg.target);
+    sg.references.front().durations["glide"]=1;
+    rigs.inspect(Command::relinkFiles,moved);
+    CHECK(kg.ready && !sg.ready);
+    star.locate(moved/"pair.spine");
+    CHECK(star.media.empty() && star.skeleton=="星星");
+    kite.media=star.media="SpineAE/shared";
+    kite.boneDrivers.push_back({"root",11,0});
+    star.boneDrivers=kite.boneDrivers;
+    holdPreview=BonePreview::begin(kite,1,"root",{Grip::move,11,0,{0,0},{10,0}});
+    CHECK(holdPreview && BonePreview::current(kite,0) && !BonePreview::current(star,0));
+    holdPreview.reset();
+    star.attach(*mapped,false);
+    CHECK(star.skeleton.empty());
 
     FilePlan directPlan;
     directPlan.add(direct,{});

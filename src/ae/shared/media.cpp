@@ -181,9 +181,10 @@ std::optional<Media> projectMedia(const std::string& tag) {
 }
 std::optional<Media> resolveMedia(const Binding& b) {
     if (b.file.empty()) return {};
-    if (b.media.empty()) return Media{b.file,{}};
-    auto media=projectMedia(b.media);
+    auto media=b.media.empty()?std::optional<Media>{Media{b.file}}:projectMedia(b.media);
     if (!media || media->file.empty()) return {};
+    // Different layers can share an AE footage source but select different rigs.
+    media->links.skeleton=b.skeleton;
     return media;
 }
 static Media requireMedia(const Binding& b) {

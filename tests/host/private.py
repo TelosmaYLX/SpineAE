@@ -126,6 +126,26 @@ def smoke(folder, out, scene):
     from PIL import Image
     if out.resolve()!=out or out.parent!=BUILD/"reports":
         raise ValueError("Invalid QA output")
+    if scene=="multi":
+        shutil.copytree(ROOT/"tests/projects/multi",out/"multi",dirs_exist_ok=True)
+        for name in ("check.aep","multi.aep","multi_before.png","multi_switched.png","multi_undo.png","multi_open.png","multi_reordered.png"):
+            (out/name).unlink(missing_ok=True)
+        run_driver(folder,out,scene)
+        def frame(name):
+            with Image.open(out/f"multi_{name}.png") as im:
+                return im.convert("RGBA")
+        def colors(im):
+            pixels=im.get_flattened_data() if hasattr(im,"get_flattened_data") else im.getdata()
+            kite=sum(a>200 and r<80 and g>80 and b>120 for r,g,b,a in pixels)
+            star=sum(a>200 and r>200 and g>80 and b<110 for r,g,b,a in pixels)
+            return kite>20,star>20
+        before=frame("before")
+        if colors(before)!=(True,True) or colors(frame("switched"))!=(False,True):
+            raise RuntimeError("Wrong kite or star pixels after import or switch")
+        for name in ("undo","open","reordered"):
+            if frame(name).tobytes()!=before.tobytes():
+                raise RuntimeError(f"Project rendering changed after {name}")
+        return
     if scene=="playback":
         import statistics
         if not Path(os.getenv("SAE_QA_ASSET","")).is_file():
@@ -688,7 +708,7 @@ if __name__ == "__main__":
     p = argparse.ArgumentParser()
     p.add_argument("year", type=int, choices=range(2019, 2028))
     p.add_argument("action", choices=["copy", "clean", "smoke"])
-    p.add_argument("--scene",choices=["all","audio","color","constraints","controllers","native","collected","direct","points","open","standalone","arrange","motion","update","layers","transform","playback","textures","placement","placement32"],default="all")
+    p.add_argument("--scene",choices=["all","audio","color","constraints","controllers","native","collected","direct","multi","points","open","standalone","arrange","motion","update","layers","transform","playback","textures","placement","placement32"],default="all")
     p.add_argument("--adobe", type=Path)
     a = p.parse_args()
     host = private(a.year, a.adobe, a.action == "clean")

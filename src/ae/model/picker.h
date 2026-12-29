@@ -34,7 +34,7 @@ struct BoneEdit {
 struct BonePreview {
     BoneEdit change;
     int layer;
-    std::string media,bone;
+    std::string media,bone,skeleton;
     uint64_t revision;
     static std::shared_ptr<const BonePreview> begin(const Binding&,int layer,const std::string& bone,const BoneEdit&);
     static std::optional<BonePreview> current(const Binding&,double time,double open=0,double close=0);

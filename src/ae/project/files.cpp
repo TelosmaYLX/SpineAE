@@ -22,8 +22,8 @@ int manageFiles(const Session& h,Command command,const fs::path& folder,
     SAE_CHECK(api->AEGP_GetProjectByIndex(0,&project));
     refreshMedia(h.basic,h.id,MediaScan::force);
     FilePlan plan;
-    std::map<fs::path,std::vector<std::unique_ptr<Instance>>> layers;
-    std::map<fs::path,std::vector<std::pair<std::unique_ptr<Instance>,Binding>>> refLayers;
+    std::map<FileKey,std::vector<std::unique_ptr<Instance>>> layers;
+    std::map<FileKey,std::vector<std::pair<std::unique_ptr<Instance>,Binding>>> refLayers;
     AEGP_ItemH item=nullptr;
     SAE_CHECK(h.items->AEGP_GetFirstProjItem(project,&item));
     while (item) {
@@ -42,12 +42,12 @@ int manageFiles(const Session& h,Command command,const fs::path& folder,
                     if (b.owner || b.file.empty()) continue;
                     auto media=b.media.empty()?Media{}:projectMedia(b.media).value_or(Media{});
                     if (!b.refRegion.empty()) {
-                        auto key=media.file.empty()?b.file:media.file;
+                        FileKey key{media.file.empty()?b.file:media.file,b.skeleton};
                         refLayers[key].emplace_back(std::move(fx),std::move(b));
                         continue;
                     }
-                    auto file=plan.add(b,media.file,media.links);
-                    if (!file.empty()) layers[file].push_back(std::move(fx));
+                    auto file=plan.add(b,media.file,std::move(media.links));
+                    if (!file.path.empty()) layers[file].push_back(std::move(fx));
                 }
             }
         }
@@ -77,7 +77,9 @@ int manageFiles(const Session& h,Command command,const fs::path& folder,
             if (g.needsImport) ++pending;
             else ++inAE;
         }
-        rows<<L"\n\n"<<file.wstring()<<L"\n"<<g.references.size()<<tr(L" 个主图层 · ",L" main layers · ")<<wide(g.status);
+        rows<<L"\n\n"<<file.path.wstring();
+        if (!file.skeleton.empty()) rows<<L" · "<<wide(file.skeleton);
+        rows<<L"\n"<<g.references.size()<<tr(L" 个主图层 · ",L" main layers · ")<<wide(g.status);
         if (!g.target.empty()) rows<<L"\n→ "<<g.target.wstring();
     }
     std::wostringstream title;
@@ -105,14 +107,14 @@ int manageFiles(const Session& h,Command command,const fs::path& folder,
     if (collect) {
         auto needsLayerImport=[&](const Binding& b,const Asset& diskAsset,std::optional<Asset>& linked)->const Asset* {
             if (b.media.empty()) return &diskAsset;
-            auto media=projectMedia(b.media);
+            auto media=resolveMedia(b);
             if (!media || media->file.empty()) return &diskAsset;
             linked.emplace(loadAsset(media->file,media->links));
             return assetNeedsLinks(*linked,media->links)?&*linked:nullptr;
         };
-        std::map<fs::path,Asset> loaded;
+        std::map<FileKey,Asset> loaded;
         for (auto& [file,g]:plan.groups) if (g.ready && g.needsImport) {
-            auto& diskAsset=loaded.emplace(file,loadAsset(file)).first->second;
+            auto& diskAsset=loaded.emplace(file,loadAsset(file.path,file.diskLinks())).first->second;
             auto& instances=layers.at(file);
             for (size_t i=0;i<instances.size();++i) {
                 std::optional<Asset> linked;
@@ -167,7 +169,7 @@ int manageFiles(const Session& h,Command command,const fs::path& folder,
     int count=0;
     for (auto& [file,g]:plan.groups) if (g.ready) {
         auto& instances=layers.at(file);
-        auto asset=loadAsset(g.target);
+        auto asset=loadAsset(g.target,file.diskLinks());
         for (size_t i=0;i<instances.size();++i) {
             auto& b=g.references[i];
             b.locate(g.target);

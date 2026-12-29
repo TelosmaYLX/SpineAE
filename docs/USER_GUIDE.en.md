@@ -28,7 +28,7 @@
 
 Double-click `SpineAE-Setup.exe` and grant administrator access if Windows asks. Check the AE versions you want or click **Select all**. Use **Locate AE** at the bottom left to add a missing version. Click **Install** to install the plug-in in every selected version and overwrite any existing copy. If AE is open, save your work and restart AE. If you only have `SpineAE.aex`, follow the [manual installation instructions](../README.en.md#installing-the-plugin).
 
-1. Open a composition and save your project, then choose **File → Import → Import Spine Animation** to select a skeleton file or folder. You can also drag one or more `.json`, `.skel`, `.bytes`, or [`.spine`](../README.en.md#supported-spine-versions) files from Explorer onto the console to create layers in the active composition (locked layers are untouched). Both the media precomp and master layer take the skeleton filename without extension; media precomps default to 3 hours and master layers match the composition duration.
+1. Open a composition and save your project, then choose **File → Import → Import Spine Animation** to select a skeleton file or folder. You can also drag one or more `.json`, `.skel`, `.bytes`, or [`.spine`](../README.en.md#supported-spine-versions) files from Explorer onto the console to create layers in the active composition (locked layers are untouched). For a multi-skeleton project, choose one skeleton or click **Import all** to create one master layer per skeleton. Each layer includes the skeleton name, as in `pair [kite]`. Media precomps default to 3 hours and master layers match the composition duration.
 2. Select the Spine master layer and press `F3` to open **Effect Controls**. Use **Import / Replace** to swap files on the same layer, or click **Select Animation** to switch animations (newly imported animations loop by default).
 3. Click **Open Console** on the first row or open **Window → SpineAE**.
 
@@ -207,7 +207,7 @@ Expand **Texture Replace → \<Slot Name\>** in the master layer's Effect Contro
 
 ## Updating Assets from Spine
 
-Click **Relink** in the console if a skeleton file moved. Click **Reload** after overwriting files in place, or **Replace File** to point to a new path. Replacing an existing asset offers two modes:
+Click **Relink** in the console if a skeleton file moved. Click **Reload** after overwriting files in place. Multi-skeleton projects keep their bindings by name if you reorder skeletons. To switch skeletons or reconnect a renamed one, click **Replace File**, select the same `.spine` project and choose the new skeleton. You can also use this command to change the file path. Replacing an existing asset offers two modes:
 
 - **Start Fresh**: Resets the 6-track sequence, skins, and bindings to the new asset's defaults while keeping existing null layers, baked keyframes, and layer transforms.
 - **Keep Existing Arrangement**: Matches animations, skins, controllers, baked nulls, split slots, and texture replacements by name, presenting a conflict resolver for renamed or removed items (canceling leaves the project untouched; the entire update undoes in one step).

@@ -37,7 +37,7 @@
 
 ## Supported Spine Versions
 
-**Experimental project import** reads saved `.spine` files directly. No installed editor or prior export is required. AE links to the original project and loose images. On the next access after a save, SpineAE checks for changes and reloads the project. In a multi-skeleton project, one skeleton must match the filename without its extension.
+**Experimental project import** reads saved `.spine` files directly. No installed editor or prior export is required. AE links to the original project and loose images. For a multi-skeleton project, choose one skeleton or select **Import all** to create a layer for each. Layers follow skeleton names across changes in project order. After a save, SpineAE checks the file when AE next requests the asset. Click **Reload** to update a cached frame immediately.
 
 Tests cover sample projects saved in Spine 3.3 through 4.3. Some patch releases and 5.0 project files remain unverified. The table below covers exported data only.
 
@@ -103,7 +103,7 @@ Detailed workflows, shortcuts, and behavior specs live in the **[Full User Guide
 
 ## Render Nodes
 
-Render nodes need `SpineAE.aex` in `Support Files\Plug-ins\`. Nodes that read `.spine` projects also need an activated Spine installation. Run `aerender.exe` directly or pass paths via [tools/SpineRender.ps1](tools/SpineRender.ps1):
+Render nodes need `SpineAE.aex` in `Support Files\Plug-ins\`. SpineAE reads `.spine` projects on render nodes without the editor. Run `aerender.exe` directly or pass paths via [tools/SpineRender.ps1](tools/SpineRender.ps1):
 
 ```powershell
 .\tools\SpineRender.ps1 -Project 'C:\Projects\main.aep' -Renderer 'C:\Program Files\Adobe\Adobe After Effects\Support Files\aerender.exe' -comp Main

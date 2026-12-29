@@ -1538,6 +1538,76 @@ struct Run {
                "app.project.close(CloseOptions.DO_NOT_SAVE_CHANGES);app.open(f);"
                "for(var i=1;i<=app.project.numItems;i++)if(app.project.item(i).name=='QA')app.project.item(i).openInViewer();");
     }
+    int kiteLayer=0;
+    void multi(project::Session& h) {
+        using namespace project;
+        auto file=out/"multi"/"pair.spine";
+        auto check=[&](int layer,bool kite,bool linked=true) {
+            auto fx=Instance::find(h,Comp(h).find(layer));
+            if (!fx) throw std::runtime_error("Missing project layer");
+            auto b=fx->read();
+            if (b.media.empty()==linked || b.skeleton!=(kite?"kite":"星星"))
+                throw std::runtime_error("Wrong project binding "+b.skeleton);
+            AEGP_MemHandle name=nullptr;
+            SAE_CHECK(h.layers->AEGP_GetLayerName(h.id,fx->layer,&name,nullptr));
+            if (takeText(h.basic,name)!=assetTitle(b)) throw std::runtime_error("Wrong project layer name");
+            auto source=sourceFor(h,b);
+            const auto& asset=source->asset();
+            const auto& actions=source->rig().actions;
+            if (asset.skeleton!=b.skeleton || actions.size()!=1 || actions[0].name!=(kite?"glide":"旋转") ||
+                asset.textures.size()!=1 || asset.textures[0].path.filename()!=(kite?"kite.png":"star.png"))
+                throw std::runtime_error("Wrong project source "+b.skeleton);
+            return fx;
+        };
+        if (state==380) {
+            script("app.project.activeItem.layer(1).remove();app.project.workingSpace='';app.project.bitsPerChannel=8;");
+            auto names=projectSkeletons(file);
+            if (names!=std::vector<std::string>{"kite","星星"}) throw std::runtime_error("Project order");
+            layerId=importAsset(h,file,nullptr,true,names);
+            if (!h.selected() || h.layerId(h.selected())!=layerId) throw std::runtime_error("Project selection");
+            kiteLayer=std::stoi(script("var c=app.project.activeItem;if(c.numLayers!=2)throw Error('Project layer count');"
+                "return c.layer(1).id=="+std::to_string(layerId)+"?c.layer(2).id:c.layer(1).id;"));
+            Undo undo(h,"QA project positions");
+            check(kiteLayer,true)->number(X,-120);
+            check(layerId,false)->number(X,120);
+        } else if (state==381) {
+            saveFrame("multi_before",.5);
+        } else if (state==382) {
+            auto fx=check(kiteLayer,true);
+            if (!replaceFile(*fx,file,restart,{},true,"星星")) throw std::runtime_error("Same project switch");
+        } else if (state==384) {
+            Suite<AEGP_CommandSuite1> commands(basic,kAEGPCommandSuite,kAEGPCommandSuiteVersion1);
+            SAE_CHECK(commands->AEGP_DoCommand(16));
+        } else if (state==386) {
+            reopenProject("multi");
+        } else if (state==383 || state==385 || state==387) {
+            refreshMedia(basic,id,MediaScan::force);
+            check(kiteLayer,state!=383);
+            check(layerId,false);
+            saveFrame(state==383?"multi_switched":state==385?"multi_undo":"multi_open",.5);
+        } else if (state==388) {
+            fs::copy_file(file.parent_path()/"reverse.spine",file,fs::copy_options::overwrite_existing);
+            for (int layer:{kiteLayer,layerId}) {
+                auto fx=check(layer,layer==kiteLayer);
+                if (!reload(*fx)) throw std::runtime_error("Reordered project reload");
+                check(layer,layer==kiteLayer);
+            }
+            saveFrame("multi_reordered",.5);
+        } else if (state==389) {
+            int direct=importAsset(h,file,nullptr,false,{"kite"});
+            auto fx=check(direct,true,false);
+            {
+                Undo undo(h,"QA project custom name");
+                SAE_CHECK(h.layers->AEGP_SetLayerName(fx->layer,unicode(L"Custom")));
+            }
+            if (!replaceFile(*fx,file,restart,{},false,"星星")) throw std::runtime_error("Direct project switch");
+            AEGP_MemHandle name=nullptr;
+            SAE_CHECK(h.layers->AEGP_GetLayerName(h.id,fx->layer,&name,nullptr));
+            if (takeText(h.basic,name)!=L"Custom" || sourceFor(h,fx->read())->asset().skeleton!="星星")
+                throw std::runtime_error("Direct binding or custom layer name");
+        } else {trace("PASS");state=99;return;}
+        ++state;
+    }
     int textureLayer=0;
     std::string cpuFrame;
     double cpuTime=0;
@@ -1573,6 +1643,7 @@ struct Run {
             layerId=importAsset(h,out/"rig.json");
             ++state;return;
         }
+        if (state>=380) return multi(h);
         if (state>=360) return textures(h);
         if (state>=340) return directMode(h);
         if (state>=320) return placement(h);
@@ -1691,6 +1762,7 @@ struct Run {
             if (scene=="update") { state=101;return; }
             if (scene=="direct") { state=340;return; }
             if (scene=="textures") { state=360;return; }
+            if (scene=="multi") { state=380;return; }
             if (scene=="placement" || scene=="placement32") { state=320;return; }
             if (scene=="audio") { state=310;return; }
             if (scene=="color") { state=300;return; }

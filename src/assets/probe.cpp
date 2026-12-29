@@ -152,6 +152,7 @@ uint64_t Asset::fileRevision() const {
         result=result*1099511628211ull ^ fs::hash_value(file) ^ stamp;
     };
     mix(path);
+    if (!skeleton.empty()) result^=std::hash<std::string>{}(skeleton);
     if (!atlas.empty()) mix(atlas);
     for (auto& tex:textures) mix(tex.path);
     return result;
@@ -163,22 +164,37 @@ size_t Asset::memory(bool includeRegions) const {
     return size + regions.size() * sizeof(Region);
 }
 
-Asset loadAsset(const fs::path& file,const AssetLinks& links) {
-    Asset asset;
-    asset.path = fs::absolute(file).lexically_normal();
-    auto status=fs::status(asset.path);
+static fs::path sourcePath(const fs::path& file) {
+    auto path=fs::absolute(file).lexically_normal();
+    auto status=fs::status(path);
     if (!fs::exists(status)) throw std::runtime_error(sae::tr("找不到骨架文件","Skeleton file not found"));
     if (fs::is_directory(status)) {
-        auto files = discover(asset.path);
+        auto files = discover(path);
         if (files.empty()) throw std::runtime_error(sae::tr("目录中没有可用的 Spine 骨架","No supported Spine skeleton in folder"));
         if (files.size() > 1) throw std::runtime_error(sae::tr("目录中有多个骨架，请选定文件","Multiple skeletons in folder. Select a file"));
-        asset.path = files.front();
+        return files.front();
     }
+    return path;
+}
+
+std::vector<std::string> projectSkeletons(const fs::path& file) {
+    auto path=sourcePath(file);
+    if (_wcsicmp(path.extension().c_str(),L".spine")) return {};
+    auto bytes=assets::read(path);
+    auto version=assets::projectVersion(path,bytes);
+    if (version.empty()) return {};
+    return assets::projectSkeletons(bytes,version);
+}
+
+Asset loadAsset(const fs::path& file,const AssetLinks& links) {
+    Asset asset;
+    asset.path=sourcePath(file);
     auto& bytes = asset.bytes;
     const auto stamp=_wcsicmp(asset.path.extension().c_str(),L".spine")?0:fileStamp(asset.path);
     bytes = assets::read(asset.path);
     asset.projectVersion=assets::projectVersion(asset.path,bytes);
-    if (!asset.projectVersion.empty()) bytes=assets::readProject(asset.path,asset.projectVersion,bytes);
+    if (!asset.projectVersion.empty()) assets::readProject(asset,links.skeleton);
+    else if (!links.skeleton.empty()) throw std::runtime_error(tr("需要 Spine 工程文件","Expected a Spine project"));
     asset.header = identify(bytes.data(), bytes.size());
     assets::Dependencies deps;
     if (!asset.header.binary) {

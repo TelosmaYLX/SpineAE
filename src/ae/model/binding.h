@@ -91,6 +91,7 @@ struct SlotReplace {
 struct Binding {
     fs::path file;
     std::string media;
+    std::string skeleton; // Selected skeleton in a multi-skeleton project.
     std::string refRegion; // Non-empty for a static attachment reference layer inside a replacement precomp.
     std::vector<std::string> actions,skins;
     std::vector<std::vector<std::string>> skinSets;

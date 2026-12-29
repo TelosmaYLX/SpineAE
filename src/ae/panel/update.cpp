@@ -18,15 +18,13 @@ std::wstring duration(double value) {
 }
 constexpr int restartId=30;
 struct ReplaceDialog final : Dialog {
-    const fs::path& current;
-    const fs::path& incoming;
-    ReplaceDialog(const fs::path& from,const fs::path& to):current(from),incoming(to) {}
+    const std::wstring& current;
+    const std::wstring& incoming;
+    ReplaceDialog(const std::wstring& from,const std::wstring& to):current(from),incoming(to) {}
     void init(HWND w) override {
         setup(w,tr(L"替换素材",L"Replace asset"),460,170);
-        bool sameName=current.filename()==incoming.filename();
-        auto file=[&](int id,const wchar_t* caption,const fs::path& path,int y) {
+        auto file=[&](int id,const wchar_t* caption,const std::wstring& name,int y) {
             label(id,caption,20,y,74);
-            auto name=sameName?path.wstring():path.filename().wstring();
             add(L"STATIC",id+2,name,SS_NOPREFIX|SS_CENTERIMAGE|SS_PATHELLIPSIS,105,y,335,25);
         };
         file(10,tr(L"当前文件",L"Current"),current,14);
@@ -149,8 +147,15 @@ struct UpdateDialog final : Dialog {
 };
 }
 
-ReplaceMode chooseReplacement(HWND owner,const fs::path& current,const fs::path& incoming) {
-    auto result=ReplaceDialog(current,incoming).show(owner);
+ReplaceMode chooseReplacement(HWND owner,const fs::path& current,const fs::path& incoming,
+                              const std::string& currentRig,const std::string& incomingRig) {
+    const bool fullPath=current!=incoming && current.filename()==incoming.filename();
+    auto title=[&](const fs::path& path,const std::string& rig) {
+        auto name=fullPath?path.wstring():path.filename().wstring();
+        if (!rig.empty()) name+=L" ["+wide(rig)+L"]";
+        return name;
+    };
+    auto result=ReplaceDialog(title(current,currentRig),title(incoming,incomingRig)).show(owner);
     if (result==restartId) return ReplaceMode::restart;
     if (result==IDOK) return ReplaceMode::keep;
     return ReplaceMode::cancel;

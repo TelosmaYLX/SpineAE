@@ -406,35 +406,57 @@ static Json convert(Reader& r,Node& sk) {
     animations(r,sk,out);
     return out;
 }
+
+// A project owns a single reference table shared by all its skeletons.
+// Decode that graph before selecting a rig or converting any runtime data.
+struct Document {
+    std::vector<uint8_t> data;
+    Reader reader;
+    std::vector<Node*> rigs;
+    explicit Document(const std::vector<uint8_t>& bytes,std::string& version)
+        :data(decompress(bytes)),reader{data} {
+        auto& r=reader;
+        r.schema=r.u8();
+        r.line=version=="legacy"?35:(version[0]-'0')*10+version[2]-'0';
+        if(r.schema>5) r.pos+=4;
+        if(r.schema>12) r.text();
+        if(r.schema>=17) r.u8();
+        if(r.schema>=72) r.pos+=16;
+        auto* root=r.read(Project);
+        if(!root || !root->ref(0) || root->ref(0)->type!=15) r.fail();
+        if(version=="legacy" && root->get(20).is_string()) version=root->get(20).get<std::string>();
+        std::set<std::string> names;
+        for(auto* rig:root->list(0)) {
+            if(rig->type!=11 || rig->ref(0)!=root || rig->name().empty()) r.fail();
+            if(!names.insert(rig->name()).second)
+                throw std::runtime_error(tr("工程中的骨架重名","Duplicate project skeleton name"));
+            rigs.push_back(rig);
+        }
+        if(rigs.empty()) throw std::runtime_error(tr("工程中没有骨架","No skeletons in project"));
+    }
+};
 }
 
-std::vector<uint8_t> readProject(const fs::path& path,std::string& version,const std::vector<uint8_t>& bytes) {
-    auto data=project::decompress(bytes);
-    project::Reader r{data};
-    r.schema=r.u8();
-    r.line=version=="legacy"?35:(version[0]-'0')*10+version[2]-'0';
-    if(r.schema>5) r.pos+=4;
-    if(r.schema>12) r.text();
-    if(r.schema>=17) r.u8();
-    if(r.schema>=72) r.pos+=16;
-    auto* root=r.read(project::Project);
-    if(!root || !root->ref(0) || root->ref(0)->type!=15) r.fail();
-    if(version=="legacy" && root->get(20).is_string()) version=root->get(20).get<std::string>();
-    // A source holds one skeleton. Only resolve a multi-skeleton project
-    // automatically when the file stem identifies a unique skeleton.
-    project::Node* skeleton=nullptr;
-    const auto& rigs=root->list(0);
-    for(auto* rig:rigs) {
-        if(rig->type!=11 || rig->ref(0)!=root) r.fail();
-        if(rigs.size()==1 || rig->name()==path.stem().u8string()) {
-            if(skeleton) r.fail();
-            skeleton=rig;
-        }
+std::vector<std::string> projectSkeletons(const std::vector<uint8_t>& bytes,std::string& version) {
+    project::Document doc(bytes,version);
+    std::vector<std::string> names;
+    for(auto* rig:doc.rigs) names.push_back(rig->name());
+    return names;
+}
+
+void readProject(Asset& asset,const std::string& skeleton) {
+    project::Document doc(asset.bytes,asset.projectVersion);
+    // Keep the file-stem match for projects saved before named bindings.
+    asset.skeleton=skeleton;
+    if(skeleton.empty() && doc.rigs.size()>1) asset.skeleton=asset.path.stem().u8string();
+    for(auto* rig:doc.rigs) {
+        if(!asset.skeleton.empty() && rig->name()!=asset.skeleton) continue;
+        if(rig->list(4).empty()) doc.reader.fail();
+        auto json=convert(doc.reader,*rig).dump();
+        asset.bytes.assign(json.begin(),json.end());
+        return;
     }
-    if(!skeleton) throw std::runtime_error(tr("多骨架工程需要与工程同名的骨架",
-                                            "A multi-skeleton project needs a skeleton matching its filename."));
-    if(skeleton->list(4).empty()) r.fail();
-    auto json=convert(r,*skeleton).dump();
-    return {json.begin(),json.end()};
+    if(skeleton.empty()) throw std::runtime_error(tr("请选择工程中的骨架","Select a skeleton from the project"));
+    throw std::runtime_error(tr("工程中找不到骨架 ","Project skeleton not found: ")+skeleton);
 }
 }

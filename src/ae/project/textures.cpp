@@ -469,6 +469,7 @@ int createReplacementComp(Instance& fx,const std::string& slotName,int width,int
             Instance refFx(h,refLayer,refEffect,true);
             Binding refB;
             refB.file=b.file;
+            refB.skeleton=b.skeleton;
             refB.media=b.media;
             refB.generation=b.generation;
             refB.reference={0,0,float(width),float(height)};

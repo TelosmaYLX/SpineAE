@@ -1,6 +1,7 @@
 #include "console/console.h"
 #include "panel/update.h"
 #include "panel/dialog.h"
+#include "panel/popup.h"
 #include <algorithm>
 #include <sstream>
 
@@ -47,11 +48,19 @@ std::unique_ptr<Instance> active(Session& h) {
     return {};
 }
 
+std::vector<std::string> chooseRigs(HWND parent,const fs::path& file,bool allowAll) {
+    auto names=projectSkeletons(file);
+    if (names.size()<2) return {""};
+    return panel::chooseSkeletons(parent,names,allowAll);
+}
+
 void report(HWND window,const Source& source) {
     auto& a=source.asset();
     auto& rig=source.rig();
     std::wostringstream s;
-    s << a.path.filename().wstring() << L"   " << wide(a.projectVersion.empty()?a.header.tag:a.projectVersion) << L"\n"
+    s << a.path.filename().wstring();
+    if (!a.skeleton.empty()) s << L" [" << wide(a.skeleton) << L"]";
+    s << L"   " << wide(a.projectVersion.empty()?a.header.tag:a.projectVersion) << L"\n"
       << rig.bones.size() << tr(L" 根骨骼   ",L" bones   ") << rig.actions.size() << tr(L" 个动画   ",L" animations   ")
       << rig.skins.size() << tr(L" 个皮肤\n\n",L" skins\n\n");
     if (!a.atlas.empty()) s << a.atlas.filename().wstring() << L"\n";
@@ -198,8 +207,10 @@ void Controller::execute(Request request) {
         if (!h.activeCompItem()) throw std::runtime_error(tr("请先打开合成","Open a composition first"));
         auto path=request.importPath.empty()?chooseFile(main):std::move(request.importPath);
         if (path.empty()) return;
+        auto names=chooseRigs(main,path,true);
+        if (names.empty()) return;
         std::vector<std::string> missing;
-        importAsset(h,path,&missing);
+        importAsset(h,path,&missing,std::nullopt,names);
         if (!missing.empty()) {
             std::wstring text=tr(L"以下图片缺失，请进行检查\n",L"Please check the following missing images.\n");
             for (auto& name:missing) text+=L"\n"+wide(name);
@@ -247,10 +258,13 @@ void Controller::execute(Request request) {
     case Command::relink:
     case Command::replace: {
         auto path=chooseFile(main);
-        if (!path.empty()) replaceFile(*fx,path,[&](const auto& from,const auto& to) {
+        if (path.empty()) return;
+        auto names=chooseRigs(main,path,false);
+        if (names.empty()) return;
+        replaceFile(*fx,path,[&](const auto& from,const auto& to) {
             if (request.command==Command::relink) return ReplaceMode::keep;
-            return panel::chooseReplacement(main,from,to);
-        },review);
+            return panel::chooseReplacement(main,from,to,fx->read().skeleton,names.front());
+        },review,std::nullopt,names.front());
         break;
     }
     case Command::clear:

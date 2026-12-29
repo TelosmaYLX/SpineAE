@@ -18,6 +18,7 @@ INT_PTR modal(HWND owner,DLGPROC proc,void* data);
 }
 
 void editMenu(HWND edit,LPARAM location);
+std::vector<std::string> chooseSkeletons(HWND parent,const std::vector<std::string>& names,bool allowAll);
 struct Menu {
     struct Item { UINT flags;int id;std::wstring label; };
     std::vector<Item> items;

@@ -90,6 +90,7 @@ void Binding::attach(Source& source,bool replace) {
         if (!reference.valid()) reference={-1,-1,1,1};
     }
     locate(source.asset().path);
+    skeleton=source.asset().skeleton;
     // Never compact the table on reload. A removed name must not resolve to a different action.
     for (auto& a:rig.actions)
         if (std::find(actions.begin(),actions.end(),a.name)==actions.end()) actions.push_back(a.name);
@@ -126,6 +127,7 @@ std::string Binding::encode() const {
         {"bounds",{ref.left,ref.top,ref.right,ref.bottom}},
         {"parts",Json::array()},{"owner",owner},{"output",output},{"links",Json::array()}};
     for (auto& p:parts) data["parts"].push_back({p.slots,p.fixed,p.layer,p.name});
+    if (!skeleton.empty()) data["skeleton"]=skeleton;
     if (!owner && !parts.empty() && splitMaster) data["splitMaster"]=splitMaster;
     if (markerRevision) data["markers"]=markerRevision;
     if (!continuousPhysics) data["continuousPhysics"]=false;
@@ -176,6 +178,7 @@ Binding Binding::decode(std::string_view data) {
     auto j=Json::parse(data.begin(),data.end());
     if (j.value("schema",0)!=bindingSchema) throw std::runtime_error(tr("工程数据版本不兼容","Incompatible project data"));
     b.media=j.value("media",std::string{});
+    b.skeleton=j.value("skeleton",std::string{});
     b.file=fs::u8path(j.at("file").get<std::string>());
     j.at("durations").get_to(b.durations);
     j.at("actions").get_to(b.actions); j.at("skins").get_to(b.skins);

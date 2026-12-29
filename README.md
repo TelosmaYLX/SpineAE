@@ -37,7 +37,7 @@
 
 ## 支持的 Spine 版本
 
-**实验性工程导入**可直接读取已保存的 `.spine` 文件，无需安装 Spine 或预先导出。AE 链接原工程和散图，工程保存后，插件在下次取用素材时检查变化并重新解析。多骨架工程读取与文件名唯一匹配的骨架（不含扩展名）。
+**实验性工程导入**可直接读取已保存的 `.spine` 文件，无需安装 Spine 或预先导出。AE 链接原工程和散图。多骨架工程可选一个骨架，或点「导入全部」，每个骨架独占一个图层。图层按名称绑定骨架，调整骨架顺序不影响绑定。保存 `.spine` 后，插件在 AE 下次请求素材时检查文件变化。如果 AE 正在显示缓存帧，可点「重新加载」立即更新。
 
 已用 3.3 至 4.3 的工程样本验证，尚未覆盖所有补丁版本和 5.0 工程。下表仅列出已导出数据的运行库支持。
 
@@ -103,7 +103,7 @@
 
 ## 渲染节点
 
-渲染节点需在 `Support Files\Plug-ins\` 中安装 `SpineAE.aex`。若引用 `.spine` 工程，节点上还需安装并激活 Spine。可直接使用 `aerender.exe`，也可通过 [tools/SpineRender.ps1](tools/SpineRender.ps1) 启动无界面渲染：
+渲染节点需在 `Support Files\Plug-ins\` 中安装 `SpineAE.aex`。读取 `.spine` 工程无需安装 Spine。可直接使用 `aerender.exe`，也可通过 [tools/SpineRender.ps1](tools/SpineRender.ps1) 启动无界面渲染：
 
 ```powershell
 .\tools\SpineRender.ps1 -Project 'C:\Projects\main.aep' -Renderer 'C:\Program Files\Adobe\Adobe After Effects\Support Files\aerender.exe' -comp Main

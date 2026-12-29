@@ -57,6 +57,7 @@ struct Region {
 struct Asset {
     Header header{};
     fs::path path, atlas;
+    std::string skeleton; // Persistent project selection, empty for unqualified sources.
     std::string projectVersion; // Saved editor version, independent of the runtime data in bytes.
     std::vector<uint8_t> bytes;
     std::vector<Texture> textures;
@@ -76,9 +77,14 @@ std::vector<fs::path> discover(const fs::path& folder);
 struct AssetLinks {
     fs::path atlas;
     std::map<std::string,fs::path> images;
-    bool operator==(const AssetLinks& rhs) const {return atlas==rhs.atlas && images==rhs.images;}
+    std::string skeleton;
+    bool operator==(const AssetLinks& rhs) const {
+        return atlas==rhs.atlas && images==rhs.images && skeleton==rhs.skeleton;
+    }
 };
 bool isSpineData(const fs::path& file);
+// In project order. Exported skeleton files have no project selection.
+std::vector<std::string> projectSkeletons(const fs::path& file);
 struct WorkingSpace {
     std::vector<uint8_t> icc;
     std::string ocio,config,configText;
