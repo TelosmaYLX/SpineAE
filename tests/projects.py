@@ -25,6 +25,24 @@ def inspect(process, path):
     return report
 
 
+def compress(raw):
+    stream = zlib.compressobj(wbits=-15)
+    return stream.compress(raw) + stream.flush()
+
+
+def compare(project, version, name=""):
+    # Reference files are the editor's JSON exports of these synthetic projects.
+    reference = fixtures / "exports" / version / ((name or project.stem) + ".json")
+    args = [sys.argv[1], "--compare", project, reference]
+    report = json.loads(subprocess.check_output(args + ([name] if name else [])))
+    assert report["projectVersion"] == version and not report["issues"], report
+    assert not report["missing"] and not report["missingExport"], report
+    assert any(frame.get("visible") for frame in report["samples"]), report
+    for frame in report["samples"]:
+        assert frame["pose"] < 1e-4 and frame["draws"][0] == frame["draws"][1], (project, name, frame)
+        assert frame.get("mae", 0) == 0, (project, name, frame)
+
+
 # Two-bone rigs saved from synthetic inputs, with relative image paths.
 fixtures = Path(__file__).with_suffix("")
 versions = ["3.7.94", "3.8.99", "4.0.64", "4.1.24", "4.2.43", "4.3.26"]
@@ -37,6 +55,10 @@ if bundled:
         report = json.loads(subprocess.check_output([sys.argv[1], "--skeleton", name, pair]))
         assert report["skeleton"] == name and report["actions"] == [action]
         assert report["visible"] and not report["missing"]
+        compare(pair, "4.2.43", name)
+        compare(pair.with_name("reverse.spine"), "4.2.43", name)
+        for version in ("4.3.64-beta", "4.3.26"):
+            compare(pair.with_name(version + ".spine"), version, name)
 projects = sorted(fixtures.glob("*.spine")) if bundled else [Path(arg).resolve(strict=True) for arg in sys.argv[2:]]
 if len(projects) < 2:
     raise SystemExit("Usage: python tests/projects.py spinecheck.exe [first.spine second.spine ...]")
@@ -49,7 +71,8 @@ with subprocess.Popen([sys.argv[1], "--batch", "--verify"], stdin=subprocess.PIP
             raise AssertionError(f"Repeated read changed: {path}")
     if bundled:
         assert [r["projectVersion"] for r in expected] == versions
-        for row in expected:
+        for project, version, row in zip(projects, versions, expected):
+            compare(project, version)
             assert row["bones"] == 2 and row["triangles"] == row["slots"]*2
             assert ["slide", 1.0] in row["actions"]
         assert [round(e[2], 2) for e in expected[1]["events"]] == [0.3, 0.6]
@@ -62,12 +85,41 @@ with subprocess.Popen([sys.argv[1], "--batch", "--verify"], stdin=subprocess.PIP
         target = Path(tmp) / "保存测试.spine"
         images = target.parent / "images"
         if bundled:
+            # An image with Export unchecked must disappear from both the slot
+            # and the attachment list. The 3.7 fixture contains just one region.
+            rig = zlib.decompress(projects[0].read_bytes(), -15)
+            region = bytes.fromhex("01 13 04 00 05 01 20 00 21 01 7e 00")
+            assert rig.count(region) == 1
+            disabled = rig.replace(region, region[:5] + b"\x00" + region[6:])
+            target.write_bytes(compress(disabled))
+            row = json.loads(subprocess.check_output([sys.argv[1], target]))
+            assert row["pages"] == row["draws"] == 0 and not row["missing"] and not row["skins"], row
+
+            # A MOV preset can occur before FPS. Include the codec name, quality,
+            # audio setting, and a binary export preset with path options.
+            settings = bytes.fromhex("24 26 01 02 03 01 6d 6f f6 60 01 04 1d 01 4a 50 45 c7 "
+                                     "1e 82 01 21 01 4e 6f 6e e5 22 01 01 "
+                                     "03 01 62 69 6e 61 72 f9 5a 01 02 04 01 61 6c ec 05 01 6f 6e e5")
+            fps = bytes.fromhex("02 41 f0 00 00")
+            assert rig[687:692] == fps
+            preset = rig[:12] + bytes([rig[12]+1]) + rig[13:687] + settings + rig[687:]
+            shutil.copytree(fixtures / "images", images)
+            target.write_bytes(compress(preset))
+            assert inspect(process, target) == expected[0]
+
+            # The 32x32 loose PNG supersedes the old 16x16 size in the project.
+            size = bytes.fromhex("0b 42 00 00 00 0c 42 00 00 00")
+            assert rig.count(size) == 1
+            target.write_bytes(compress(rig.replace(size, size.replace(b"\x42\x00", b"\x41\x80"))))
+            ref = fixtures / "exports" / versions[0] / "3.7-anim.json"
+            resized = json.loads(subprocess.check_output([sys.argv[1], "--compare", target, ref]))
+            assert all(row["mae"] == 0 for row in resized["samples"]), resized
+
             # Keep a valid file header while breaking the compressed stream or
             # truncating the graph itself. The next valid read must still work.
             data = projects[-1].read_bytes()
             raw = zlib.decompress(data, -15)
-            stream = zlib.compressobj(wbits=-15)
-            short = stream.compress(raw[:len(raw)//2]) + stream.flush()
+            short = compress(raw[:len(raw)//2])
             for broken in (data[:-5], short):
                 target.write_bytes(broken)
                 process.stdin.write(f"{target}\n")

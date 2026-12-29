@@ -134,7 +134,7 @@ static bool atlasHeader(const std::vector<uint8_t>& bytes) {
            (head.find("size:")!=head.npos && head.find("filter:")!=head.npos);
 }
 
-Atlas chooseAtlas(const fs::path& file, const Dependencies& deps) {
+static Atlas chooseAtlas(const fs::path& file, const Dependencies& deps) {
     std::vector<fs::path> paths;
     auto collect=[&](const fs::path& dir,bool shared) {
         for (const auto& entry : fs::directory_iterator(dir,fs::directory_options::skip_permission_denied)) {
@@ -213,7 +213,10 @@ static fs::path looseFile(const fs::path& dir, const std::string& name) {
     return {};
 }
 
-void loadTextures(Asset& asset, Atlas&& atlas, const Dependencies& deps,const AssetLinks& links) {
+void loadTextures(Asset& asset,const Dependencies& deps,const AssetLinks& links) {
+    auto atlas=!links.atlas.empty()?parseAtlas(links.atlas):
+        links.images.empty() && asset.projectVersion.empty()?chooseAtlas(asset.path,deps):Atlas{};
+    asset.atlas=atlas.path;
     const auto dir = asset.path.parent_path();
     asset.regions = std::move(atlas.regions);
     if (!atlas.pages.empty()) {

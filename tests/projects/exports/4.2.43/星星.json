@@ -1,0 +1,1 @@
+{"skeleton":{"hash":"OHcFElSVfvU","spine":"4.2.43","images":"./images/","audio":"./audio"},"bones":[{"name":"root"},{"name":"pivot","parent":"root"}],"slots":[{"name":"art","bone":"pivot","attachment":"star"}],"skins":[{"name":"default","attachments":{"art":{"star":{"width":32,"height":32}}}}],"animations":{"旋转":{"bones":{"pivot":{"rotate":[{},{"time":1.5,"value":120}]}}}}}

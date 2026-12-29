@@ -16,14 +16,13 @@ struct Dependencies {
 };
 std::vector<uint8_t> read(const fs::path& path, size_t limit = 0);
 std::string projectVersion(const fs::path&,const std::vector<uint8_t>&);
-void readProject(Asset&,const std::string& skeleton);
+void readProject(Asset&,const AssetLinks&);
 std::vector<std::string> projectSkeletons(const std::vector<uint8_t>&,std::string& version);
 std::string trim(std::string_view v);
 std::string lower(std::string s);
 Dependencies inspectJson(const std::vector<uint8_t>& bytes);
 Atlas parseAtlas(const fs::path&);
-Atlas chooseAtlas(const fs::path& file, const Dependencies& deps);
-void loadTextures(Asset& asset, Atlas&& atlas, const Dependencies& deps,const AssetLinks&);
+void loadTextures(Asset& asset,const Dependencies& deps,const AssetLinks&);
 std::vector<Texture> decodeBatch(const std::vector<std::pair<fs::path,std::optional<bool>>>& jobs,bool stream=false);
 std::shared_ptr<const TextureStream> workingStream(const Texture&,std::shared_ptr<const WorkingSpace>,uint64_t,Alpha);
 size_t streamBytes(const Texture&,bool includeRegions);

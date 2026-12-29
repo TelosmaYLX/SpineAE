@@ -120,6 +120,12 @@ void frame(Reader& r, Node& key) {
 
 bool animationData(Reader& r, Node& n) {
     switch (n.type) {
+    case CurveFlags: {
+        int length = r.var();
+        if (length < 1 || size_t(length-1) > r.data.size()-r.pos) r.fail();
+        r.pos += length-1;
+        break;
+    }
     case Property: case 112:
         n.fields[0] = r.var();
         break;
@@ -203,7 +209,7 @@ bool animationField(Reader& r, Node& n, int tag) {
         else if (tag >= 12 && tag <= 16) obj();
         else return false;
         break;
-    case 115: // 4.0 and 4.1 key
+    case 110: case 115: // Early 4.0 beta and 4.0–4.1 keys
         if (tag == 0) obj(19);
         else if (tag == 1) obj(20);
         else if (tag == 2) f32();
@@ -211,6 +217,7 @@ bool animationField(Reader& r, Node& n, int tag) {
         else if (tag == 5) obj(Property);
         else if (tag == 7) obj(EventValue);
         else if (tag == 6 || tag == 8 || tag == 9) obj();
+        else if (tag == 10 && n.type == 110) obj(CurveFlags);
         else return false;
         break;
     case 35: // event definition
@@ -257,6 +264,11 @@ struct Key {
     int curve;
     std::array<float, 7> values{};
     const Node& node;
+    bool sharedMix = false;
+
+    // Older constraints share translation and scale mixes between X and Y.
+    // The same channel mapping applies to both values and Bezier handles.
+    int channel(int index) const { return sharedMix ? (index+1)/2 : index; }
 
     Key(const Node& n, int kind) : time(n.get(2).get<float>()), curve(0), node(n) {
         if (n.type == 22 || n.type == 82) {
@@ -281,24 +293,23 @@ struct Key {
             } else if (kind == Ik) {
                 values[4] = values[1];
                 values[1] = n.get(17).is_number() ? n.get(17).get<float>() : 0;
-            } else if (kind == Transform) {
-                values[5] = values[3];
-                values[4] = values[3] = values[2];
-                values[2] = values[1];
-            } else if (kind == PathMix) {
-                values[2] = values[1];
             }
+            sharedMix = kind == Transform || kind == PathMix;
         } else {
-            curve = number(n, 5) - (n.type == 115);
+            curve = number(n, 5) - (n.type == 110 || n.type == 115);
             const Json& v = array(n, 3);
+            sharedMix = (kind == Transform && v.size() == 4) || (kind == PathMix && v.size() == 2);
             for (size_t i = 0; v.is_array() && i < (std::min)(v.size(), values.size()); ++i)
                 values[i] = v.at(i).get<float>();
         }
+        if (sharedMix)
+            for (int i = channels(kind)-1; i >= 2; --i) values[i] = values[channel(i)];
     }
 };
 
-void setCurve(const Key& a, const Key& b, int kind, int count, float fps, Json& key) {
+void setCurve(const Key& a, const Key& b, int kind, int count, const Reader& r, Json& key) {
     if (!count) return;
+    float fps = r.fps;
     bool legacy = a.node.type == 22 || a.node.type == 82;
     bool constant = kind != Deform && std::equal(a.values.begin(), a.values.begin()+count, b.values.begin());
     if (a.curve == 2 || (constant && (legacy || a.curve == 0))) {
@@ -324,12 +335,14 @@ void setCurve(const Key& a, const Key& b, int kind, int count, float fps, Json& 
     } else {
         const Json& left = array(a.node,4);
         const Json& right = array(b.node,4);
-        for (int i = 0; i < count*5; i += 5) {
-            if (left.at(i+3) != a.values[i/5] || right.at(i+1) != b.values[i/5]) constant = false;
+        const int stride = a.node.type == 110 ? 4 : 5;
+        for (int c = 0; c < count; ++c) {
+            int i = a.channel(c)*stride, j = b.channel(c)*stride;
+            if (left.at(i+3) != a.values[c] || right.at(j+1) != b.values[c]) constant = false;
             curve.push_back(left.at(i+2).get<float>() / fps);
-            curve.push_back(left.at(i+3).get<float>() / (kind == SliderTime ? fps : 1));
-            curve.push_back(right.at(i).get<float>() / fps);
-            curve.push_back(right.at(i+1).get<float>() / (kind == SliderTime ? fps : 1));
+            curve.push_back(left.at(i+3).get<float>() / (kind == SliderTime ? r.sliderUnits() : 1));
+            curve.push_back(right.at(j).get<float>() / fps);
+            curve.push_back(right.at(j+1).get<float>() / (kind == SliderTime ? r.sliderUnits() : 1));
         }
         if (constant) {
             key["curve"] = "stepped";
@@ -405,6 +418,7 @@ Json& track(Reader& r, Json& out, const Node& group, const Node& t, int kind, bo
 void emit(Reader& r, const Node& group, const Node& t, Json& out) {
     int kind = t.ref(1) ? legacyTrack(number(t,1)) : number(t,9);
     if (kind < 0) r.fail();
+    if ((kind == Deform || kind == Sequence) && t.ref(5) && t.ref(5)->get(5) == false) return;
     bool dark = t.ref(3) && t.ref(3)->get(12) == true && t.ref(3)->ref(11);
     int count = curves(kind);
     if (!dark && kind == Color) count = 4;
@@ -439,7 +453,7 @@ void emit(Reader& r, const Node& group, const Node& t, Json& out) {
             break;
         case Attachment: {
             auto* attachment = frame.ref(frame.type == 82 ? 13 : 6);
-            key["name"] = attachment ? Json(attachment->name()) : Json(nullptr);
+            key["name"] = attachment && attachment->get(5) != false ? Json(attachment->name()) : Json(nullptr);
             break;
         }
         case Color: case RGB:
@@ -483,11 +497,11 @@ void emit(Reader& r, const Node& group, const Node& t, Json& out) {
             key = {{"mixRotate",v[0]}, {"mixX",v[1]}, {"mixY",v[2]}};
             break;
         case PhysicsReset: case GlobalReset: break;
-        case SliderTime: key["value"] = v[0]/r.fps; break;
+        case SliderTime: key["value"] = v[0]/r.sliderUnits(); break;
         default: key["value"] = v[0]; break;
         }
         key["time"] = current.time/r.fps;
-        if (i+1 < frames.size()) setCurve(current,frames[i+1],kind,count,r.fps,key);
+        if (i+1 < frames.size()) setCurve(current,frames[i+1],kind,count,r,key);
         list.push_back(std::move(key));
     }
 }

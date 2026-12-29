@@ -307,21 +307,29 @@ void Reader::parse(Node& n,int tag) {
         if(tag==1) {for(int i=0;i<10;++i) if(u8()<128) return;fail();}
         if(tag==2) return flag();
         break;
-    case 60: case 61: case 62: case 66: case 90: case 91:
-        if(n.type==60?(tag==1 || tag==2):(n.type==61 || n.type==90)?tag==0:
+    case 90: // Binary export stores the extension and path modes as strings.
+        if(tag==0 || tag==4 || tag==5 || tag==127) return string();
+        var();return;
+    case 60: case 61: case 62: case 66: case 91:
+        if(n.type==60?(tag==1 || tag==2):n.type==61?tag==0:
             n.type==62?tag<=2:tag<=1) return string();
         if((n.type==62 && tag==5) || (n.type==66 && tag==4)) return object();
         n.fields[tag]=var();return;
+    case 95: case 96: // AVI and MOV presets store codec strings and integer quality.
+        if(tag==29 || tag==33) return string();
+        if(tag==34) return object(Enum);
+        if(tag==30 || tag==32) {var();return;}
+        [[fallthrough]];
     case 92: case 94:
         switch(tag) {
         case 0: case 2: case 4: case 127: return string();
         case 17: case 41: return object();
-        case 1: case 3: case 5: case 26: case 40: case 47: return object(Enum);
+        case 1: case 3: case 5: case 26: case 38: case 40: case 47: return object(Enum);
         case 13: case 18: case 28: case 30: case 32: case 43: case 44: return number();
         default: var();return;
         }
     case 89:
-        if(tag<=1 || tag==6 || tag==7 || tag==127) return string();
+        if(tag<=1 || tag==6 || tag==7 || tag==9 || tag==127) return string();
         if(tag==5) return object();
         var();return;
     case 100:
@@ -444,7 +452,7 @@ std::vector<std::string> projectSkeletons(const std::vector<uint8_t>& bytes,std:
     return names;
 }
 
-void readProject(Asset& asset,const std::string& skeleton) {
+static project::Json projectData(Asset& asset,const std::string& skeleton) {
     project::Document doc(asset.bytes,asset.projectVersion);
     // Keep the file-stem match for projects saved before named bindings.
     asset.skeleton=skeleton;
@@ -452,11 +460,31 @@ void readProject(Asset& asset,const std::string& skeleton) {
     for(auto* rig:doc.rigs) {
         if(!asset.skeleton.empty() && rig->name()!=asset.skeleton) continue;
         if(rig->list(4).empty()) doc.reader.fail();
-        auto json=convert(doc.reader,*rig).dump();
-        asset.bytes.assign(json.begin(),json.end());
-        return;
+        return convert(doc.reader,*rig);
     }
     if(skeleton.empty()) throw std::runtime_error(tr("请选择工程中的骨架","Select a skeleton from the project"));
     throw std::runtime_error(tr("工程中找不到骨架 ","Project skeleton not found: ")+skeleton);
+}
+
+void readProject(Asset& asset,const AssetLinks& links) {
+    auto data=projectData(asset,links.skeleton);
+    loadTextures(asset,project::inspectProject(data),links);
+    // The editor refreshes region sizes from loose images on export. A project
+    // may still hold the previous dimensions after a PNG was replaced.
+    if(asset.atlas.empty() && data.contains("skins")) {
+        std::map<std::string,const Texture*> images;
+        for(auto& texture:asset.textures) images.emplace(texture.key,&texture);
+        for(auto& skin:data["skins"]) for(auto& slot:skin["attachments"])
+            for(auto& [key,a]:slot.items()) {
+                if(a.contains("type") || a.contains("sequence")) continue;
+                auto it=images.find(a.value("path",a.value("name",key)));
+                if(it==images.end()) continue;
+                a["width"]=it->second->width;
+                a["height"]=it->second->height;
+            }
+    }
+    auto json=data.dump();
+    asset.bytes.assign(json.begin(),json.end());
+    asset.header=identify(asset.bytes.data(),asset.bytes.size());
 }
 }

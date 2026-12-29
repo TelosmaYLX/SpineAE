@@ -126,7 +126,8 @@ void physics(Reader& r,Node& n,Json& item) {
     double factor=rotation+shear==0?0:(std::max)(rotation,shear)/(rotation+shear);
     item["rotate"]=rotation*factor;
     item["shearX"]=shear*factor;
-    item["limit"]=n.get(33);
+    // Early 4.2 projects predate the limit field. Let the runtime use its default.
+    if(n.get(33).is_number()) item["limit"]=n.get(33);
     for(auto [tag,key]:std::initializer_list<std::pair<int,const char*>>{
         {10,"inertia"},{12,"strength"},{14,"damping"},{16,"mass"},{18,"wind"},{20,"gravity"},{23,"mix"}}) {
         item[key]=n.get(tag);
@@ -208,8 +209,9 @@ void slider(Reader& r,Node& n,Json& item) {
         auto* source=n.ref(11);
         if(!source || source->type<134 || source->type>139) r.fail();
         float from=source->get(0).get<float>();
-        float to=n.get(15).get<float>()/r.fps;
-        float scale=n.get(12).get<float>()/r.fps;
+        float units=r.sliderUnits();
+        float to=n.get(15).get<float>()/units;
+        float scale=n.get(12).get<float>()/units;
         item["bone"]=bone->name();
         item["property"]=properties[source->type-134];
         item["from"]=from;
@@ -217,7 +219,7 @@ void slider(Reader& r,Node& n,Json& item) {
         item["scale"]=scale;
         item["max"]=to+(n.get(14).get<float>()-from)*scale;
         if(n.get(13)==true) item["local"]=true;
-    } else item["time"]=n.get(4).get<float>()/r.fps;
+    } else item["time"]=n.get(4).get<float>()/r.sliderUnits();
 }
 }
 

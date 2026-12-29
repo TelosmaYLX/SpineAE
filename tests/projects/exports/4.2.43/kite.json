@@ -1,0 +1,1 @@
+{"skeleton":{"hash":"0CH0IGrt5To","spine":"4.2.43","images":"./images/","audio":"./audio"},"bones":[{"name":"root"},{"name":"wing","parent":"root"}],"slots":[{"name":"art","bone":"wing","attachment":"kite"}],"skins":[{"name":"default","attachments":{"art":{"kite":{"width":32,"height":32}}}}],"animations":{"glide":{"bones":{"wing":{"translate":[{},{"time":1,"x":48}]}}}}}

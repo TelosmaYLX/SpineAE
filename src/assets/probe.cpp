@@ -193,19 +193,18 @@ Asset loadAsset(const fs::path& file,const AssetLinks& links) {
     const auto stamp=_wcsicmp(asset.path.extension().c_str(),L".spine")?0:fileStamp(asset.path);
     bytes = assets::read(asset.path);
     asset.projectVersion=assets::projectVersion(asset.path,bytes);
-    if (!asset.projectVersion.empty()) assets::readProject(asset,links.skeleton);
-    else if (!links.skeleton.empty()) throw std::runtime_error(tr("需要 Spine 工程文件","Expected a Spine project"));
-    asset.header = identify(bytes.data(), bytes.size());
-    assets::Dependencies deps;
-    if (!asset.header.binary) {
-        if (bytes[0] == 0xef) bytes.erase(bytes.begin(), bytes.begin() + 3);
-        deps = assets::inspectJson(bytes);
+    if (!asset.projectVersion.empty()) assets::readProject(asset,links);
+    else {
+        if (!links.skeleton.empty()) throw std::runtime_error(tr("需要 Spine 工程文件","Expected a Spine project"));
+        asset.header = identify(bytes.data(), bytes.size());
+        assets::Dependencies deps;
+        if (!asset.header.binary) {
+            if (bytes[0] == 0xef) bytes.erase(bytes.begin(), bytes.begin() + 3);
+            deps = assets::inspectJson(bytes);
+        }
+        assets::loadTextures(asset,deps,links);
     }
     bytes.push_back(0);
-    auto atlas = !links.atlas.empty()?assets::parseAtlas(links.atlas):
-        links.images.empty() && asset.projectVersion.empty()?assets::chooseAtlas(asset.path,deps):assets::Atlas{};
-    asset.atlas = atlas.path;
-    assets::loadTextures(asset, std::move(atlas), deps,links);
     buildMipmaps(asset);
     asset.revision=asset.fileRevision();
     if (!asset.projectVersion.empty() && fileStamp(asset.path)!=stamp)

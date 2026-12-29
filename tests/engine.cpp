@@ -955,9 +955,17 @@ int wmain(int argc,wchar_t** argv) {
                 futs.push_back(std::async(std::launch::async,[&]{ return openSource(rigFile,1,explicitLinks); }));
             auto first=futs[0].get();
             for (size_t i=1;i<futs.size();++i) CHECK(futs[i].get()==first);
-            // Save a different editor project to the same path without purging
-            // the cache. Existing players must retain the old graph.
             auto projects=fs::path(__FILE__).parent_path()/"projects";
+            // Early 4.0 betas store four controls per curve and a single
+            // translation mix for both axes. The fixture uses mix = t^3.
+            auto beta=openSource(projects/"compat"/"4.0-beta-mix.spine");
+            Playback follow;
+            follow.tracks[0].actions={{0,"follow"}};
+            auto betaPlayer=beta->checkout();
+            auto pose=betaPlayer.sample(Timeline(beta->rig(),follow),.5,SA_POSE);
+            CHECK(pose.bone_count==2 && beta->rig().bones[1].name=="tip");
+            CHECK_NEAR(pose.bones[1].x,4.f,.001f);
+            CHECK_NEAR(pose.bones[1].y,9.f,.001f);
             auto pair=projects/"multi"/"pair.spine";
             CHECK(projectSkeletons(pair)==std::vector<std::string>({"kite","星星"}));
             AssetLinks kite,star;
@@ -984,6 +992,8 @@ int wmain(int argc,wchar_t** argv) {
             CHECK(openSource(named)->rig().actions.at(0).name=="glide");
             fs::copy_file(projects/"3.7-anim.spine",named,fs::copy_options::overwrite_existing);
             expectError([&]{openSource(named,1,star);},"星星");
+            // Save a different editor project to the same path without purging
+            // the cache. Existing players must retain the old graph.
             fs::copy(projects/"images",dir/"images",fs::copy_options::recursive);
             auto project=dir/L"rig.spine";
             fs::copy_file(projects/"3.7-anim.spine",project);

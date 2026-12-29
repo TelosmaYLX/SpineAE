@@ -3,12 +3,14 @@
 #include <deque>
 #include <map>
 
+namespace sae::assets { struct Dependencies; }
 namespace sae::assets::project {
 using Json=nlohmann::ordered_json;
+Dependencies inspectProject(const Json& data);
 // Static fields omit their class ID. Give their serializers private IDs
 // outside the range of dynamic classes found in the stream.
 enum { Project=10, Enum=1000, Empty, FloatArray, Bounds, StringArray, EnumArray,
-       Property, EventValue, Ranges };
+       Property, EventValue, Ranges, CurveFlags };
 struct Node {
     int type=0;
     Json value;
@@ -38,6 +40,8 @@ struct Reader {
     int line=0,schema=0;
     Node* timeline=nullptr;
     float fps=30;
+    // Early 4.3 betas store slider values in seconds. Later saves use frames.
+    float sliderUnits() const { return schema<=59?1.f:fps; }
     // The project graph can be cyclic. Keep addresses stable while reading.
     std::deque<Node> nodes;
     std::vector<Node*> refs{nullptr,nullptr},values{nullptr,nullptr};

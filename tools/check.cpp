@@ -5,6 +5,7 @@
 
 using namespace sae;
 using Json=nlohmann::json;
+Json compareProject(const fs::path&,const fs::path&,const std::string&);
 bool verifyFrame(const std::shared_ptr<Source>& source);
 namespace {
 Json inspect(const fs::path& file,bool verify=false,const std::string& skeleton={}) {
@@ -56,6 +57,16 @@ int wmain(int argc,wchar_t** argv) {
                 .dump(-1,' ',false,Json::error_handler_t::replace) << std::endl;
         return 0;
     }
+    if ((argc==4 || argc==5) && std::wstring(argv[1])==L"--compare") {
+        try {
+            auto report=compareProject(argv[2],argv[3],argc==5?fs::path(argv[4]).u8string():"");
+            std::cout << report.dump() << '\n';
+            return 0;
+        } catch (const std::exception& e) {
+            std::cerr << e.what() << '\n';
+            return 1;
+        }
+    }
     if (argc==3 && std::wstring(argv[1])==L"--skeletons") {
         try {
             std::cout << Json(projectSkeletons(argv[2])).dump() << '\n';
@@ -70,6 +81,6 @@ int wmain(int argc,wchar_t** argv) {
         std::cout << report.dump(2,' ',false,Json::error_handler_t::replace) << '\n';
         return report.contains("error")?1:0;
     }
-    std::cerr << "spinecheck <file> | --batch [--verify] | --skeletons <project> | --skeleton <name> <project>\n";
+    std::cerr << "spinecheck <file> | --batch [--verify] | --skeletons <project> | --skeleton <name> <project> | --compare <project> <export> [name]\n";
     return 2;
 }

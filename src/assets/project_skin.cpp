@@ -276,7 +276,7 @@ void skins(Reader& r,Node& skeleton,Json& out) {
             if(id<1 || id>4) r.fail();
             if(id>1) slot["blend"]=blends[id-1];
         }
-        if(auto* setup=n->ref(9)) slot["attachment"]=setup->name();
+        if(auto* setup=n->ref(9);setup && setup->get(5)!=false) slot["attachment"]=setup->name();
         slots[n]=draw.size();
         draw.push_back(std::move(slot));
     }
@@ -300,12 +300,14 @@ void skins(Reader& r,Node& skeleton,Json& out) {
         }
         // Early projects carry the ownership link only on the skin.
         // Restore the reverse link for both setup attachments and deform keys.
-        if(r.schema<5) for(auto* item:skin->list(2)) item->links[32]=skin;
+        if(r.schema<=5) for(auto* item:skin->list(2)) item->links[32]=skin;
         skins[skin]=all.size();
         all.push_back(std::move(data));
     }
     for(auto* n:skeleton.list(6)) {
         if(!n) r.fail();
+        // Editor-only images (for example a tracing background) are not exported.
+        if(n->get(5)==false) continue;
         auto slot=slots.find(n->ref(0));
         auto skin=skins.find(n->ref(32));
         if(slot==slots.end() || skin==skins.end()) r.fail();
@@ -317,6 +319,6 @@ void skins(Reader& r,Node& skeleton,Json& out) {
         all[skin->second]["attachments"][slot->first->name()][key]=std::move(value);
     }
     out["slots"]=std::move(draw);
-    out["skins"]=std::move(all);
+    if(all.size()>1 || !all[0]["attachments"].empty()) out["skins"]=std::move(all);
 }
 }
