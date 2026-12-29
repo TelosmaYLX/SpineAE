@@ -67,6 +67,22 @@ int wmain(int argc, wchar_t** argv) {
                   std::equal(refA.rgba.begin(),refA.rgba.end(),loaded.textures[0].rgba.begin()));
             CHECK(loaded.textures[1].baseBytes()==refB.rgba.size() &&
                   std::equal(refB.rgba.begin(),refB.rgba.end(),loaded.textures[1].rgba.begin()));
+            // A large loose sequence should keep compressed frame snapshots.
+            auto sequence=write(L"sequence.json",
+                R"({"skeleton":{"spine":"4.3.26"},"bones":[{"name":"root"}],)"
+                R"("slots":[{"name":"fx","bone":"root","attachment":"fire"}],)"
+                R"("skins":[{"name":"default","attachments":{"fx":{"fire":{"width":1024,"height":1024,"sequence":{"count":64}}}}}]})");
+            auto sheet=images/L"frame.png";
+            std::vector<uint8_t> pixels(1024*1024*4);
+            pixels[0]=pixels[3]=255;
+            writePng(sheet,1024,1024,pixels.data());
+            AssetLinks frames;
+            for (int i=1;i<=64;++i) frames.images["fire"+std::to_string(i)]=sheet;
+            auto streamed=loadAsset(sequence,frames);
+            CHECK(streamed.textures.size()==64 && streamed.missing.empty() && streamed.warmup);
+            fs::remove(sheet);
+            auto& last=streamed.textures.back();
+            CHECK(last.stream && last.rgba.empty() && last.region(0,0,1,1)->rgba.at(0)==255);
             // A large atlas may also contain relinked and missing sheets.
             // Batched file stats must produce the same revision after edits.
             for (int i=0;i<14;++i) {

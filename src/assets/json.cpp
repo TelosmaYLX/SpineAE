@@ -41,6 +41,7 @@ template<class J> static void gather(const J& skin, size_t bones, Dependencies& 
             int start = seq.value("start",1), count = seq.at("count").template get<int>(), digits = seq.value("digits",0);
             if (count < 1 || count > 100000 || digits < 0 || digits > 32 || seq.value("setupIndex",0) < 0)
                 throw std::runtime_error(sae::tr("序列帧参数无效","Invalid image sequence settings"));
+            deps.sequencePixels += a.value("width",0.) * a.value("height",0.) * count;
             for (int i = 0; i < count; ++i) {
                 auto n = std::to_string(int64_t(start)+i);
                 if (n.size() < size_t(digits)) n.insert(0, digits-n.size(), '0');

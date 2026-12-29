@@ -13,6 +13,7 @@ struct Atlas {
 struct Dependencies {
     std::string folder;
     std::set<std::string> images;
+    double sequencePixels=0;
 };
 std::vector<uint8_t> read(const fs::path& path, size_t limit = 0);
 std::string projectVersion(const fs::path&,const std::vector<uint8_t>&);

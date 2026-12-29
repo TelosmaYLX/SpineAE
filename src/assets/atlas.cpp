@@ -219,8 +219,15 @@ void loadTextures(Asset& asset,const Dependencies& deps,const AssetLinks& links)
     asset.atlas=atlas.path;
     const auto dir = asset.path.parent_path();
     asset.regions = std::move(atlas.regions);
+    std::vector<std::pair<fs::path,std::optional<bool>>> jobs;
+    // Packed sheets and loose sequences can both span gigabytes of pixels.
+    // Keep compressed snapshots once the base level reaches 256 MiB.
+    auto decodeImages=[&](double pixels) {
+        bool stream=pixels>=(64ull<<20);
+        if (stream) enableWarmup(asset);
+        return decodeBatch(jobs,stream);
+    };
     if (!atlas.pages.empty()) {
-        std::vector<std::pair<fs::path,std::optional<bool>>> jobs;
         std::vector<size_t> slots;
         const auto atlasDir=atlas.path.parent_path();
         asset.textures.resize(atlas.pages.size());
@@ -236,14 +243,10 @@ void loadTextures(Asset& asset,const Dependencies& deps,const AssetLinks& links)
                 asset.textures[i]={path,std::max(1,page.width),std::max(1,page.height),false,{},page.path,page.sampling};
             }
         }
-        // A sequence can span dozens of 8K sheets. Keep the packed images
-        // when even their base level would consume half the source cache.
         uint64_t pixels=0;
         for (auto& page:atlas.pages)
             if (page.width>0 && page.height>0) pixels+=uint64_t(page.width)*page.height;
-        bool stream=pixels>=(64ull<<20);
-        if (stream) enableWarmup(asset);
-        auto decoded=decodeBatch(jobs,stream);
+        auto decoded=decodeImages(pixels);
         for (size_t j=0;j<decoded.size();++j) {
             auto i=slots[j];
             auto& page=atlas.pages[i];
@@ -268,7 +271,6 @@ void loadTextures(Asset& asset,const Dependencies& deps,const AssetLinks& links)
                 names.insert(f.path().lexically_relative(images).replace_extension().generic_u8string());
         }
     }
-    std::vector<std::pair<fs::path,std::optional<bool>>> jobs;
     std::vector<std::string> keys;
     for (auto& name : names) {
         auto found=links.images.find(name);
@@ -278,7 +280,7 @@ void loadTextures(Asset& asset,const Dependencies& deps,const AssetLinks& links)
         jobs.emplace_back(std::move(path),false);
         keys.push_back(name);
     }
-    auto decoded=decodeBatch(jobs);
+    auto decoded=decodeImages(deps.sequencePixels);
     asset.textures.reserve(decoded.size());
     for (size_t i=0;i<decoded.size();++i) {
         auto& tex=decoded[i];
