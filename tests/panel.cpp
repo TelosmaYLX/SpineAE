@@ -480,6 +480,7 @@ static void exercise(int width,int height,const fs::path& output) {
     CHECK(!IsWindowEnabled(get(ControlBone)) && wcscmp(caption,L"创建控制层")==0);
     contextAction(1);
     CHECK(requests.back().command==Command::selectBoneControl && requests.back().names==pair);
+    CHECK(!view.takeFocusRequest());
     contextAction(2);
     CHECK(requests.back().command==Command::revealDriver && requests.back().constraints.at(0).first==Node::bone);
     contextAction(3);
@@ -499,9 +500,22 @@ static void exercise(int width,int height,const fs::path& output) {
         SendMessageW(list,WM_MOUSEMOVE,0,iconPt);
         CHECK(tipAt(list,iconPt)==L"控制层（点击选中）");
         snap("bones-controlled");
+        auto before=requests.size();
+        for (int i=0;i<3;++i) {
+            for (auto msg:{WM_LBUTTONDOWN,WM_LBUTTONUP,WM_LBUTTONDBLCLK,WM_LBUTTONUP})
+                SendMessageW(list,msg,msg==WM_LBUTTONUP?0:MK_LBUTTON,iconPt);
+            ++before;
+            CHECK(requests.size()==before && !view.takeFocusRequest());
+            CHECK(requests.back().command==Command::selectBoneControl && requests.back().names==std::vector<std::string>{"Wolf"});
+        }
+        // Losing search focus synchronously rebuilds the list during a badge click.
+        SetFocus(get(Search));
+        SetWindowTextW(get(Search),L"no such bone");
+        CHECK(count()>0);
         SendMessageW(list,WM_LBUTTONDOWN,MK_LBUTTON,iconPt);
         SendMessageW(list,WM_LBUTTONUP,0,iconPt);
-        CHECK(requests.back().command==Command::selectBoneControl && requests.back().names==std::vector<std::string>{"Wolf"});
+        CHECK(requests.size()==before);
+        SetWindowTextW(get(Search),L"");
         auto bakedPos=rowPoint(L"Char",65);
         auto bakedPt=MAKELPARAM(box(List).right-box(List).left-px(16),HIWORD(bakedPos));
         SendMessageW(list,WM_MOUSEMOVE,0,bakedPt);
@@ -707,6 +721,8 @@ static void exercise(int width,int height,const fs::path& output) {
         SendMessageW(list,WM_LBUTTONDOWN,MK_LBUTTON,ikPt);
         SendMessageW(list,WM_LBUTTONUP,0,ikPt);
         CHECK(requests.back().command==Command::selectControl && requests.back().names==std::vector<std::string>{"HHR_Foot_IK"});
+        SendMessageW(list,WM_MOUSEMOVE,0,ikPt);
+        CHECK(!view.takeFocusRequest());
     }
     button(UnbindControl);CHECK(requests.back().command==Command::unbindConstraints && requests.back().constraints==std::vector<ConstraintKey>({{Node::ik,"HHR_Foot_IK"}}));
     s.binding.ikDrivers.clear();view.update(s);

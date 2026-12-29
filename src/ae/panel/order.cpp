@@ -262,7 +262,6 @@ bool View::rowBadgeInput(UINT msg,WPARAM w,LPARAM l) {
     select(i,0,true);
     switch (hit->kind) {
     case BadgeKind::boneControl:
-        focusRequested=false;
         send(Command::selectBoneControl,{row.target.name});
         return true;
     case BadgeKind::boneBaked:
@@ -270,7 +269,6 @@ bool View::rowBadgeInput(UINT msg,WPARAM w,LPARAM l) {
         send(Command::selectBaked);
         return true;
     case BadgeKind::constraintControl:
-        focusRequested=false;
         send(Command::selectControl,{row.target.name});
         return true;
     case BadgeKind::constraintParam:

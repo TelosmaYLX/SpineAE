@@ -237,6 +237,11 @@ void revealDriver(Instance& fx,const ConstraintKey& key) {
     auto result=runScript(h.basic,h.id,code.c_str(),false);
     if (!result) SAE_CHECK(result.err?result.err:A_Err_GENERIC);
 }
+static void selectControlLayers(const Comp& comp,const std::vector<AEGP_LayerH>& layers) {
+    // GetActiveLayer returns null for a multi-selection. Only skip an exact single-layer repeat.
+    if (layers.size()==1 && comp.host.selected()==layers.front()) return;
+    comp.select(layers);
+}
 void selectControls(Instance& fx,const std::vector<std::string>& constraints) {
     auto b=fx.read();
     Comp comp(fx.host,fx.layer);
@@ -248,7 +253,7 @@ void selectControls(Instance& fx,const std::vector<std::string>& constraints) {
         if (!layer) throw std::runtime_error(tr("控制层已删除，请解除绑定后重新创建","Missing control layer. Unbind and recreate it."));
         layers.push_back(layer);
     }
-    comp.select(layers);
+    selectControlLayers(comp,layers);
 }
 namespace {
 void resetBoneParams(Instance& fx,size_t slot,SaBoneMode mode) {
@@ -445,6 +450,6 @@ void selectBoneControls(Instance& fx,const std::vector<std::string>& bones) {
         layers.push_back(layer);
     }
     if (layers.empty()) throw std::runtime_error(tr("所选骨骼未绑定控制层","No control layer for this bone"));
-    comp.select(layers);
+    selectControlLayers(comp,layers);
 }
 }

@@ -88,6 +88,9 @@ void Controller::submit(Request request) {
     if (request.command==Command::seek && !request.frameStep && !queue.empty() &&
         queue.back().command==Command::seek && !queue.back().frameStep &&
         queue.back().layer==request.layer && queue.back().compId==request.compId) queue.back()=std::move(request);
+    else if ((request.command==Command::selectBoneControl || request.command==Command::selectControl) &&
+             !queue.empty() && queue.back().command==request.command && queue.back().compId==request.compId &&
+             queue.back().layer==request.layer && queue.back().names==request.names) return;
     else if (request.command==Command::preview && !queue.empty() &&
              queue.back().command==Command::preview) return;
     else if ((request.command==Command::syncGuides || request.command==Command::syncMasks ||

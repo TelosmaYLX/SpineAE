@@ -168,6 +168,23 @@ public:
         for (auto msg:{WM_LBUTTONDOWN,WM_LBUTTONUP,WM_LBUTTONDBLCLK,WM_LBUTTONUP})
             SendMessageW(list,msg,msg==WM_LBUTTONUP?0:MK_LBUTTON,MAKELPARAM(75,5));
     }
+    void clickControlBadge(const wchar_t* name) const {
+        auto list=control(Control::List);
+        SetWindowTextW(control(Control::Search),name);
+        // Skip the file row, whose stem can be the name of a bone.
+        auto row=SendMessageW(list,LB_FINDSTRINGEXACT,0,LPARAM(name));
+        if (row==LB_ERR) throw std::runtime_error("Missing control row "+utf8(name));
+        SendMessageW(list,LB_SETTOPINDEX,row,0);
+        RECT r{};
+        SendMessageW(list,LB_GETITEMRECT,row,LPARAM(&r));
+        auto point=MAKELPARAM(r.right-MulDiv(16,GetDpiForWindow(list),96),(r.top+r.bottom)/2);
+        for (int i=0;i<5;++i) {
+            SendMessageW(list,WM_MOUSEMOVE,0,point);
+            for (auto msg:{WM_LBUTTONDOWN,WM_LBUTTONUP,WM_LBUTTONDBLCLK,WM_LBUTTONUP})
+                SendMessageW(list,msg,msg==WM_LBUTTONUP?0:MK_LBUTTON,point);
+        }
+        SetWindowTextW(control(Control::Search),L"");
+    }
     void hoverRow(int index,bool doubleClick=false) const {
         auto list=control(Control::List);
         SendMessageW(list,LB_SETTOPINDEX,index,0);

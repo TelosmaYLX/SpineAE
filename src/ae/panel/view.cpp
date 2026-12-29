@@ -525,6 +525,8 @@ void View::flatten(bool preserve) {
     InvalidateRect(list,nullptr,false);
 }
 void View::send(Command cmd,std::vector<std::string> names) {
+    // Selecting a control must not also refocus the master effect on the next idle.
+    if (cmd==Command::selectBoneControl || cmd==Command::selectControl) focusRequested=false;
     submit({cmd,state.layer,selected,inherit,std::move(names),0,0,activeTrack});
 }
 bool View::constraintPicked(const Row& row) const {
@@ -546,7 +548,6 @@ void View::constraintButtons() {
 }
 void View::selectIKControls() {
     if (ikControls.empty()) return;
-    focusRequested=false;
     send(Command::selectControl,ikControls);
 }
 void View::requestConstraints(bool bind,SaBoneMode mode) {

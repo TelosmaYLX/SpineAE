@@ -771,8 +771,16 @@ struct Run {
             visibility(BoneMode0,true);
             visibility(boneMixParam(1),false);
             visibility(boneMixParam(31),false);
+            Comp(h).select(fx->layer);
+            NativePanel panel;
+            panel.click(Control::Bones);
+            trace("Repeated clicks on bone control badge");
+            panel.clickControlBadge(L"all");
         }
         if (state==163) {
+            if (h.layerId(h.selected())!=fx->read().boneDrivers.at(0).layer)
+                throw std::runtime_error("Control badge failed to select the null");
+            trace("Control badge selected the correct null");
             Undo undo(h,"QA placement");
             fx->number(X,18);fx->number(Y,-12);fx->number(Scale,125);
             fx->number(Rotation,39);
@@ -905,6 +913,12 @@ struct Run {
             visibility(boneModeParam(8),false);
             visibility(ControlGroup,true);
             trace("32 controls, freed slot 9");
+            auto drivers=fx->read().boneDrivers;
+            for (int index:{1,1,30,0,0}) {
+                auto& driver=drivers.at(index);
+                selectBoneControls(*fx,{driver.bone});
+                if (h.layerId(h.selected())!=driver.layer) throw std::runtime_error("Repeated control selection");
+            }
             ++state;return;
         }
         if (state==177) {
@@ -1499,6 +1513,10 @@ struct Run {
             std::vector<ConstraintKey> keys={{Node::ik,source->rig().ik.at(0).name},{Node::ik,source->rig().ik.at(1).name}};
             changeConstraints(*actor,keys,true);
             auto drivers=actor->read().ikDrivers;
+            for (int index:{0,0,1,0}) {
+                selectControls(*actor,{drivers.at(index).constraint});
+                if (h.layerId(h.selected())!=drivers.at(index).layer) throw std::runtime_error("Repeated IK selection");
+            }
             auto shared=comp.find(drivers.at(0).layer);
             auto child=comp.nullObject(L"QA child",shared,false);
             changeConstraints(*actor,keys,false);

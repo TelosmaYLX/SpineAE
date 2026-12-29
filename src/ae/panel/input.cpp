@@ -499,6 +499,9 @@ LRESULT View::handle(HWND hwnd,UINT msg,WPARAM w,LPARAM l) {
             return 0;
         }
     } else if (hwnd==get(List)) {
+        // SetFocus below can synchronously rebuild the list on search blur.
+        // Finish filtering before hit testing or borrowing any row.
+        if (searchPending && (msg==WM_LBUTTONDOWN || msg==WM_LBUTTONDBLCLK)) rebuild();
         if (msg==WM_MOUSEMOVE && !(w&(MK_LBUTTON|MK_RBUTTON|MK_MBUTTON))) {
             int before=hoveredRow();
             auto beforeBadge=hoveredBadge();
@@ -509,7 +512,7 @@ LRESULT View::handle(HWND hwnd,UINT msg,WPARAM w,LPARAM l) {
             listMouse=l;
             int now=hoveredRow();
             if (before!=now) {
-                if (constraintPage() && before<0) focusRequested=true;
+                if (constraintPage() && before<0 && hoveredBadge()==BadgeKind::none) focusRequested=true;
                 invalidateRow(before);invalidateRow(now);
             } else if (beforeBadge!=hoveredBadge()) {
                 invalidateRow(now);
