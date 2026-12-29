@@ -50,7 +50,7 @@ struct Comp {
     A_Time duration{},frame{};
     A_long width=0,height=0;
     double fps=0;
-    Comp(const Session&,AEGP_LayerH layer=nullptr);
+    Comp(const Session&,AEGP_LayerH layer=nullptr,bool panelDrop=false);
     AEGP_LayerH find(int id) const;
     void selectEffect(AEGP_LayerH layer) const;
     void select(const std::vector<AEGP_LayerH>& layers,int effectIndex=-1) const;

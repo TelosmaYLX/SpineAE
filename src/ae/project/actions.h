@@ -10,7 +10,7 @@ std::wstring assetTitle(const Binding&);
 void bindMedia(Instance&,Binding&,const Asset&);
 void detachMedia(Instance&);
 void replaceSource(Instance&,AEGP_ItemH);
-int importAsset(const Session&,const fs::path& file,std::vector<std::string>* missing=nullptr,
+int importAsset(const Comp&,const fs::path& file,std::vector<std::string>* missing=nullptr,
                 std::optional<bool> importToAE=std::nullopt,const std::vector<std::string>& skeletons={""});
 using Review=std::function<bool(AssetUpdate&)>;
 bool reload(Instance&,const Review& review={});

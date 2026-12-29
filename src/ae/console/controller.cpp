@@ -207,13 +207,14 @@ void Controller::execute(Request request) {
     }
     Session h(basic,id);
     if (request.command==Command::importFile) {
-        if (!h.activeCompItem()) throw std::runtime_error(tr("请先打开合成","Open a composition first"));
-        auto path=request.importPath.empty()?chooseFile(main):std::move(request.importPath);
+        const bool dropped=!request.importPath.empty();
+        Comp comp(h,nullptr,dropped);
+        auto path=dropped?std::move(request.importPath):chooseFile(main);
         if (path.empty()) return;
         auto names=chooseRigs(main,path,true);
         if (names.empty()) return;
         std::vector<std::string> missing;
-        importAsset(h,path,&missing,std::nullopt,names);
+        importAsset(comp,path,&missing,std::nullopt,names);
         if (!missing.empty()) {
             std::wstring text=tr(L"以下图片缺失，请进行检查\n",L"Please check the following missing images.\n");
             for (auto& name:missing) text+=L"\n"+wide(name);

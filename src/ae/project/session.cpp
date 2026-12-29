@@ -143,16 +143,21 @@ double Instance::frameDuration() const {
     return seconds(frame)*timeScale();
 }
 
-Comp::Comp(const Session& h,AEGP_LayerH layer) : host(h) {
+Comp::Comp(const Session& h,AEGP_LayerH layer,bool panelDrop) : host(h) {
     AEGP_ItemH item=nullptr;
     if (layer) {
         SAE_CHECK(h.layers->AEGP_GetLayerParentComp(layer,&comp));
         SAE_CHECK(h.comps->AEGP_GetItemFromComp(comp,&item));
-    } else {
-        item=h.activeCompItem();
-        if (!item) throw std::runtime_error(tr("请先打开合成","Open a composition first"));
+    } else if ((item=h.activeCompItem())) {
         SAE_CHECK(h.comps->AEGP_GetCompFromItem(item,&comp));
+    } else if (panelDrop) {
+        // A footage viewer can have focus while the composition is still open.
+        AEGP_ItemViewP view=nullptr;
+        SAE_CHECK(h.comps->AEGP_GetMostRecentlyUsedComp(&comp));
+        if (comp) SAE_CHECK(h.comps->AEGP_GetItemFromComp(comp,&item));
+        if (item && (h.items->AEGP_GetItemMRUView(item,&view) || !view)) item=nullptr;
     }
+    if (!item) throw std::runtime_error(tr("请先打开合成","Open a composition first"));
     SAE_CHECK(h.items->AEGP_GetItemDimensions(item,&width,&height));
     SAE_CHECK(h.items->AEGP_GetItemDuration(item,&duration));
     SAE_CHECK(h.comps->AEGP_GetCompFrameDuration(comp,&frame));

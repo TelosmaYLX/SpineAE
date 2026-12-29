@@ -128,6 +128,8 @@ def smoke(folder, out, scene):
         raise ValueError("Invalid QA output")
     if scene=="multi":
         shutil.copytree(ROOT/"tests/projects/multi",out/"multi",dirs_exist_ok=True)
+        shutil.copyfile(ROOT/"tests/projects/4.2-curve.spine",out/"multi/动画.SPINE")
+        shutil.copyfile(ROOT/"tests/projects/images/tile.png",out/"multi/images/tile.png")
         for name in ("check.aep","multi.aep","multi_before.png","multi_switched.png","multi_undo.png","multi_open.png","multi_reordered.png"):
             (out/name).unlink(missing_ok=True)
         run_driver(folder,out,scene)

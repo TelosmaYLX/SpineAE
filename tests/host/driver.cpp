@@ -137,8 +137,9 @@ struct Run {
             auto dir=out/L"素材";
             script("app.project.activeItem.layer(1).remove();");
             FootageSuite api(basic,kAEGPFootageSuite,kAEGPFootageSuiteVersion5);
-            for (bool valid:{true,false}) {
-                auto file=out/(valid?"rig.bytes":"unrelated.bytes");
+            for (auto name:{"rig.bytes","unrelated.bytes","unrelated.spine"}) {
+                auto file=out/name;
+                bool valid=file.stem()=="rig";
                 fs::copy_file(dir/(valid?"spineboy-pro.skel":"spineboy.png"),file,fs::copy_options::overwrite_existing);
                 AEGP_FootageH foot=nullptr;
                 AEGP_ErrReportState quiet{};
@@ -147,9 +148,9 @@ struct Run {
                     AEGP_InterpretationStyle_NO_DIALOG_GUESS,nullptr,&foot);
                 SAE_CHECK(h.util->AEGP_EndQuietErrors(false,&quiet));
                 if (!error && foot) api->AEGP_DisposeFootage(foot);
-                if ((!error && foot)!=valid) throw std::runtime_error("Spine .bytes detection");
+                if ((!error && foot)!=valid) throw std::runtime_error("Spine data detection "+file.filename().string());
             }
-            trace("bytes detection ok");
+            trace("AEIO accepted binary data and rejected unrelated .bytes and .spine");
             // AE accepts this as data, but the concurrent Spine load must
             // reject it without adding the pending footage or a layer.
             auto invalid=out/"ordinary.json";
@@ -1556,7 +1557,7 @@ struct Run {
                "app.project.close(CloseOptions.DO_NOT_SAVE_CHANGES);app.open(f);"
                "for(var i=1;i<=app.project.numItems;i++)if(app.project.item(i).name=='QA')app.project.item(i).openInViewer();");
     }
-    int kiteLayer=0;
+    int kiteLayer=0,projectFootage=0;
     void multi(project::Session& h) {
         using namespace project;
         auto file=out/"multi"/"pair.spine";
@@ -1577,8 +1578,40 @@ struct Run {
                 throw std::runtime_error("Wrong project source "+b.skeleton);
             return fx;
         };
-        if (state==380) {
+        if (state==380 && !projectFootage) {
             script("app.project.activeItem.layer(1).remove();app.project.workingSpace='';app.project.bitsPerChannel=8;");
+            projectFootage=std::stoi(script(R"JS(
+                var file=new File($.getenv('SAE_QA_OUT')+'/multi/动画.SPINE');
+                var f=app.project.importFile(new ImportOptions(file));
+                if(!(f instanceof FootageItem)||f.useProxy||f.file.fsName!=file.fsName)throw Error('Native Spine import');
+                f.selected=true;
+                f.openInViewer();
+                return f.id;
+            )JS"));
+            if (h.activeCompItem()) throw std::runtime_error("Footage viewer did not take focus");
+            NativePanel().drop(file.parent_path()/L"动画.SPINE");
+            return;
+        }
+        if (state==380) {
+            auto footage="var f=app.project.itemByID("+std::to_string(projectFootage)+");";
+            if (script(footage+"return f.usedIn.length;")=="0" && ++frameWaits<8) return;
+            trace(script(footage+
+                "if(f.usedIn.length!=1||f.usedIn[0].usedIn.length!=1)throw Error('Duplicate Spine project');"
+                "var c=f.usedIn[0].usedIn[0];c.openInViewer();"
+                "if(c.name!='QA'||c.numLayers!=1||!c.layer(1).effect('SpineAE'))throw Error('Expected one Spine master');"
+                "c.layer(1).remove();return 'Panel drop reused native .SPINE footage';"));
+            projectFootage=std::stoi(script(R"JS(
+                var c=app.project.activeItem,file=new File($.getenv('SAE_QA_OUT')+'/multi/pair.spine');
+                var f=app.project.importFile(new ImportOptions(file));
+                if(!(f instanceof FootageItem)||f.useProxy||f.file.fsName!=file.fsName||c.numLayers)
+                    throw Error('Native Spine project import');
+                var l=c.layers.add(f);
+                if(l.source.id!=f.id)throw Error('Spine project layer');
+                l.remove();
+                c.openInViewer();
+                return f.id;
+            )JS"));
+            trace("Native .spine footage imported");
             auto names=projectSkeletons(file);
             if (names!=std::vector<std::string>{"kite","星星"}) throw std::runtime_error("Project order");
             layerId=importAsset(h,file,nullptr,true,names);
@@ -1600,6 +1633,10 @@ struct Run {
             reopenProject("multi");
         } else if (state==383 || state==385 || state==387) {
             refreshMedia(basic,id,MediaScan::force);
+            if (state==387) trace(script("var c=app.project.activeItem,f=app.project.itemByID("+std::to_string(projectFootage)+");"
+                "if(!f||f.footageMissing||f.usedIn.length!=2||c.layer(1).source.layer('Skeleton').source.id!=f.id||"
+                "c.layer(2).source.layer('Skeleton').source.id!=f.id)throw Error('Native Spine project link');"
+                "return 'Both rigs reuse native .spine footage after reopen';"));
             check(kiteLayer,state!=383);
             check(layerId,false);
             saveFrame(state==383?"multi_switched":state==385?"multi_undo":"multi_open",.5);
@@ -1623,7 +1660,8 @@ struct Run {
             SAE_CHECK(h.layers->AEGP_GetLayerName(h.id,fx->layer,&name,nullptr));
             if (takeText(h.basic,name)!=L"Custom" || sourceFor(h,fx->read())->asset().skeleton!="星星")
                 throw std::runtime_error("Direct binding or custom layer name");
-        } else {trace("PASS");state=99;return;}
+            trace("PASS");state=99;return;
+        }
         ++state;
     }
     int textureLayer=0;

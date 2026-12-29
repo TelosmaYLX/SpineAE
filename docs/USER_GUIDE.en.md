@@ -32,6 +32,8 @@ Double-click `SpineAE-Setup.exe` and grant administrator access if Windows asks.
 2. Select the Spine master layer and press `F3` to open **Effect Controls**. Use **Import / Replace** to swap files on the same layer, or click **Select Animation** to switch animations (newly imported animations loop by default).
 3. Click **Open Console** on the first row or open **Window → SpineAE**.
 
+AE’s **File → Import → File** keeps a `.spine` project as transparent data footage in the Project panel. To create an animation, open the target composition and drag the same file from Explorer onto **SpineAE**. The plug-in reuses the footage by default. When a footage viewer has focus, a drop targets the most recently used composition if its viewer is still open.
+
 ### Language & UI Scaling
 
 - **Language**: Choose **English** or **简体中文** from the gear menu in the top-right corner of the console (restart AE to apply). Windows defaults to Simplified Chinese only when the OS language is zh-CN with codepage CP936 or UTF-8; all other environments default to English. Legacy effect controls follow the system codepage, while the console preserves original asset names.

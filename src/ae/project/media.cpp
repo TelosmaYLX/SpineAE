@@ -238,9 +238,9 @@ static AEGP_ItemH findSolid(const Session& h,int width,int height) {
     return nullptr;
 }
 
-int importAsset(const Session& h,const fs::path& file,std::vector<std::string>* missing,
+int importAsset(const Comp& comp,const fs::path& file,std::vector<std::string>* missing,
                 std::optional<bool> importToAE,const std::vector<std::string>& skeletons) {
-    Comp comp(h);
+    auto& h=comp.host;
     auto path=fs::absolute(file).lexically_normal();
     const bool link=importToAE.value_or(autoImportMedia());
     // Parse every selected rig before writing layers. AE can prepare JSON
