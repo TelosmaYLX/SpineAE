@@ -3391,7 +3391,6 @@ static A_Err idle(AEGP_GlobalRefcon ref,AEGP_IdleRefcon,A_long* sleep) {
 }
 static A_Err death(AEGP_GlobalRefcon ref,AEGP_DeathRefcon) {
     delete reinterpret_cast<Run*>(ref);
-    purgeSources();
     return A_Err_NONE;
 }
 }

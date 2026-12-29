@@ -51,7 +51,7 @@ void report(HWND window,const Source& source) {
     auto& a=source.asset();
     auto& rig=source.rig();
     std::wostringstream s;
-    s << a.path.filename().wstring() << L"   " << wide(a.header.tag) << L"\n"
+    s << a.path.filename().wstring() << L"   " << wide(a.projectVersion.empty()?a.header.tag:a.projectVersion) << L"\n"
       << rig.bones.size() << tr(L" 根骨骼   ",L" bones   ") << rig.actions.size() << tr(L" 个动画   ",L" animations   ")
       << rig.skins.size() << tr(L" 个皮肤\n\n",L" skins\n\n");
     if (!a.atlas.empty()) s << a.atlas.filename().wstring() << L"\n";

@@ -176,7 +176,6 @@ std::shared_ptr<Source> openSource(const fs::path& path,uint64_t generation,cons
     return source;
 }
 void purgeSources() {
-    closeProjectReaders();
     auto& pool=cache();
     decltype(pool.entries) retired;
     std::lock_guard lock(pool.mutex);

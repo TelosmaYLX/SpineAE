@@ -178,7 +178,7 @@ Asset loadAsset(const fs::path& file,const AssetLinks& links) {
     const auto stamp=_wcsicmp(asset.path.extension().c_str(),L".spine")?0:fileStamp(asset.path);
     bytes = assets::read(asset.path);
     asset.projectVersion=assets::projectVersion(asset.path,bytes);
-    if (!asset.projectVersion.empty()) bytes=assets::readProject(asset.projectVersion,bytes);
+    if (!asset.projectVersion.empty()) bytes=assets::readProject(asset.path,asset.projectVersion,bytes);
     asset.header = identify(bytes.data(), bytes.size());
     assets::Dependencies deps;
     if (!asset.header.binary) {

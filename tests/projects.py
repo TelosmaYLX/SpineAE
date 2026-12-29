@@ -6,6 +6,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import zlib
 
 
 def inspect(process, path):
@@ -24,9 +25,13 @@ def inspect(process, path):
     return report
 
 
-if len(sys.argv) < 4:
-    raise SystemExit("Usage: python tests/projects.py spinecheck.exe first.spine second.spine [...]")
-projects = [Path(arg).resolve(strict=True) for arg in sys.argv[2:]]
+# Two-bone rigs saved from synthetic inputs, with relative image paths.
+fixtures = Path(__file__).with_suffix("")
+versions = ["3.7.94", "3.8.99", "4.0.64", "4.1.24", "4.2.43", "4.3.26"]
+bundled = len(sys.argv) == 2
+projects = sorted(fixtures.glob("*.spine")) if bundled else [Path(arg).resolve(strict=True) for arg in sys.argv[2:]]
+if len(projects) < 2:
+    raise SystemExit("Usage: python tests/projects.py spinecheck.exe [first.spine second.spine ...]")
 with subprocess.Popen([sys.argv[1], "--batch", "--verify"], stdin=subprocess.PIPE,
                       stdout=subprocess.PIPE, encoding="utf8") as process:
     expected = []
@@ -34,13 +39,33 @@ with subprocess.Popen([sys.argv[1], "--batch", "--verify"], stdin=subprocess.PIP
         expected.append(inspect(process, path))
         if inspect(process, path) != expected[-1]:
             raise AssertionError(f"Repeated read changed: {path}")
+    if bundled:
+        assert [r["projectVersion"] for r in expected] == versions
+        for row in expected:
+            assert row["bones"] == 2 and row["triangles"] == row["slots"]*2
+            assert ["slide", 1.0] in row["actions"]
+        assert [round(e[2], 2) for e in expected[1]["events"]] == [0.3, 0.6]
+        assert ["bounce", 2.0] in expected[3]["actions"]
+        assert expected[-1]["slots"] == 2
     if expected[0] == expected[1]:
         raise AssertionError("Use two distinguishable projects for the save test")
 
     with tempfile.TemporaryDirectory() as tmp:
         target = Path(tmp) / "保存测试.spine"
         images = target.parent / "images"
-        for index in (0, 1, 0):
+        if bundled:
+            # Keep a valid file header while breaking the compressed stream or
+            # truncating the graph itself. The next valid read must still work.
+            data = projects[-1].read_bytes()
+            raw = zlib.decompress(data, -15)
+            stream = zlib.compressobj(wbits=-15)
+            short = stream.compress(raw[:len(raw)//2]) + stream.flush()
+            for broken in (data[:-5], short):
+                target.write_bytes(broken)
+                process.stdin.write(f"{target}\n")
+                process.stdin.flush()
+                assert json.loads(process.stdout.readline()).get("error")
+        for index in (0, -1 if bundled else 1, 0):
             source = projects[index]
             if images.exists():
                 shutil.rmtree(images)

@@ -894,6 +894,23 @@ int wmain(int argc,wchar_t** argv) {
                 futs.push_back(std::async(std::launch::async,[&]{ return openSource(rigFile,1,explicitLinks); }));
             auto first=futs[0].get();
             for (size_t i=1;i<futs.size();++i) CHECK(futs[i].get()==first);
+            // Save a different editor project to the same path without purging
+            // the cache. Existing players must retain the old graph.
+            auto projects=fs::path(__FILE__).parent_path()/"projects";
+            fs::copy(projects/"images",dir/"images",fs::copy_options::recursive);
+            auto project=dir/L"rig.spine";
+            fs::copy_file(projects/"3.7-anim.spine",project);
+            auto old=openSource(project);
+            CHECK(old->rig().slots.size()==1 && openSource(project)==old);
+            auto player=old->checkout();
+            Playback motion;
+            motion.tracks[0].actions={{0,"slide"}};
+            Timeline tl(old->rig(),motion);
+            CHECK_NEAR(player.sample(tl,0.5).bones[1].x,55.5f,.001);
+            fs::copy_file(projects/"4.3-multi.spine",project,fs::copy_options::overwrite_existing);
+            auto saved=openSource(project);
+            CHECK(saved!=old && saved->rig().slots.size()==2 && saved->rig().missing.empty());
+            CHECK_NEAR(player.sample(tl,0.25).bones[1].x,30.75f,.001);
             purgeSources();
             fs::remove_all(dir);
         }

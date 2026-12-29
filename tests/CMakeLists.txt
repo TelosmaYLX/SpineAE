@@ -1,4 +1,6 @@
 add_test(NAME architecture COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/architecture.py")
+add_test(NAME projects COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/projects.py"
+         "$<TARGET_FILE:spinecheck>")
 add_executable(test_abi abi.c)
 target_link_libraries(test_abi PRIVATE ${SPINE_MODULES})
 add_test(NAME abi COMMAND test_abi)

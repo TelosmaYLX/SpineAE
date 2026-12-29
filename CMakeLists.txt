@@ -55,9 +55,11 @@ endfunction()
 include(tools/codecs.cmake)
 include(tools/ocio.cmake)
 find_package(ZLIB REQUIRED)
-add_library(sae_assets STATIC src/assets/probe.cpp src/assets/project.cpp src/assets/json.cpp src/assets/atlas.cpp src/assets/image.cpp src/assets/mipmap.cpp src/assets/color.cpp)
+add_library(sae_assets STATIC src/assets/probe.cpp src/assets/project.cpp src/assets/project_skin.cpp
+    src/assets/project_animation.cpp src/assets/project_constraint.cpp
+    src/assets/json.cpp src/assets/atlas.cpp src/assets/image.cpp src/assets/mipmap.cpp src/assets/color.cpp)
 target_include_directories(sae_assets SYSTEM PRIVATE "${webp_SOURCE_DIR}/src")
-target_link_libraries(sae_assets PRIVATE sae_json windowscodecs ole32 shlwapi ZLIB::ZLIB webpdecoder sae_lcms OpenColorIO::OpenColorIO)
+target_link_libraries(sae_assets PRIVATE sae_json windowscodecs ole32 ZLIB::ZLIB webpdecoder sae_lcms OpenColorIO::OpenColorIO)
 add_library(sae_time STATIC src/time/curve.cpp src/time/timeline.cpp src/time/events.cpp)
 add_library(sae_geometry STATIC src/engine/geometry.cpp)
 add_library(sae_engine STATIC src/engine/engine.cpp src/engine/cache.cpp)

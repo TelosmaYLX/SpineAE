@@ -37,7 +37,9 @@
 
 ## Supported Spine Versions
 
-Experimental project import accepts saved `.spine` files with one skeleton enabled for export. AE links to the project. SpineAE uses the locally activated `Spine.com` to convert a temporary copy. The first load waits for Spine to start. The next read after a save checks for changes. If automatic detection fails, set `SAE_SPINE_CLI` to the full path of `Spine.com`. The table below covers exported data.
+**Experimental project import** reads saved `.spine` files directly. No installed editor or prior export is required. AE links to the original project and loose images. On the next access after a save, SpineAE checks for changes and reloads the project. In a multi-skeleton project, one skeleton must match the filename without its extension.
+
+Tests cover sample projects saved in Spine 3.3 through 4.3. Some patch releases and 5.0 project files remain unverified. The table below covers exported data only.
 
 | Version Line | Official Runtime | Format Support |
 | --- | --- | --- |

@@ -1,11 +1,7 @@
 #include "internal.h"
+#include "project.h"
 #include "sae/language.h"
-#include <mutex>
-#include <stdexcept>
-#include <windows.h>
-#include <winioctl.h>
-#include <shlwapi.h>
-#include <objbase.h>
+#include <cmath>
 #include <zlib.h>
 
 namespace sae::assets {
@@ -24,7 +20,8 @@ std::string projectVersion(const fs::path& path,const std::vector<uint8_t>& byte
     inflateEnd(&z);
     if (result<0 || z.total_out<10) return {};
     // 3.4 and 3.5 store the editor tag inside the project, not at the front.
-    if (head[0]<=5 && head[1]==1 && head[2]==0x11 && head[3]==4) return "legacy";
+    if (head[0]<=5 && head[1]==1 && (head[2]==8 || head[2]==15 || head[2]==17) &&
+        (head[3]==4 || (head[3]==0 && head[4]==15))) return "legacy";
     if (memcmp(head+1,"\xb0\x20\xb0\x20",4)) return {};
     if (head[0]<=12 && head[5]==1 && (head[6]==0x11 || head[6]==0x12)) return "legacy";
     if (head[6]!='.' || head[8]!='.') return {};
@@ -39,201 +36,405 @@ std::string projectVersion(const fs::path& path,const std::vector<uint8_t>& byte
     return {};
 }
 
-namespace {
-struct Close { void operator()(HANDLE h) const { CloseHandle(h); } };
-using Handle=std::unique_ptr<void,Close>;
-
-fs::path launcher() {
-    if (auto path=_wgetenv(L"SAE_SPINE_CLI"); path && fs::path(path).is_absolute()) return path;
-    wchar_t exe[MAX_PATH]{};
-    DWORD size=MAX_PATH;
-    if (AssocQueryStringW(ASSOCF_INIT_BYEXENAME,ASSOCSTR_EXECUTABLE,L"Spine.exe",L"open",exe,&size)==S_OK)
-        return fs::path(exe).replace_extension(L".com");
-    return {};
+namespace project {
+[[noreturn]] void Reader::fail() const {
+    throw std::runtime_error(std::string(tr("无法解析 Spine 工程","Cannot parse Spine project"))+
+        " ("+std::to_string(schema)+", "+std::to_string(kind)+"."+std::to_string(field)+
+        " @"+std::to_string(pos)+")");
 }
 
-[[noreturn]] void failed() {
-    throw std::runtime_error(tr("Spine 工程读取失败，请检查工程与编辑器版本",
-                                "Cannot read Spine project. Check the project and editor version."));
+int Reader::u8() {
+    if(pos>=data.size()) fail();
+    return data[pos++];
 }
 
-// Stage a snapshot in our own temporary directory. The local file's oplock
-// pauses the CLI at its next input until we supply a complete saved project.
-// Never place a lock on the user's project or images.
-struct Input {
-    Handle file,event{CreateEventW(nullptr,TRUE,FALSE,nullptr)};
-    OVERLAPPED request{};
-    explicit Input(const fs::path& path) {
-        auto h=CreateFileW(path.c_str(),GENERIC_READ|GENERIC_WRITE,FILE_SHARE_READ,nullptr,CREATE_ALWAYS,
-                           FILE_ATTRIBUTE_TEMPORARY|FILE_ATTRIBUTE_NOT_CONTENT_INDEXED|FILE_FLAG_OVERLAPPED,nullptr);
-        if (h==INVALID_HANDLE_VALUE) failed();
-        file.reset(h);
-        if (!event) failed();
-        request.hEvent=event.get();
-        DWORD count=0;
-        for (int i=0;;++i) {
-            if (DeviceIoControl(h,FSCTL_REQUEST_OPLOCK_LEVEL_1,nullptr,0,nullptr,0,&count,&request)) failed();
-            auto error=GetLastError();
-            if (error==ERROR_IO_PENDING) break;
-            if (error!=ERROR_OPLOCK_NOT_GRANTED || i>=20) failed();
-            Sleep(2);
+int Reader::var() {
+    unsigned value=0;
+    for(int shift=0;shift<=28;shift+=7) {
+        int byte=u8();
+        if(shift==28 && byte>15) fail();
+        value|=unsigned(byte&127)<<shift;
+        if(!(byte&128)) return int(value);
+    }
+    fail();
+}
+
+int Reader::zig() {
+    unsigned v=var();
+    return int(v>>1)^-int(v&1);
+}
+
+float Reader::f32() {
+    uint32_t bits=0;
+    for(int i=0;i<4;++i) bits=(bits<<8)|u8();
+    float result;
+    memcpy(&result,&bits,4);
+    if(!std::isfinite(result)) fail();
+    return result;
+}
+
+std::string Reader::text() {
+    int first=u8();
+    std::string out;
+    if(first<128) {
+        for(int c=first;;c=u8()) {
+            out+=char(c&127);
+            if(c&128) return out;
         }
     }
-    void supply(const std::vector<uint8_t>& data) {
-        OVERLAPPED write{};
-        Handle done{CreateEventW(nullptr,TRUE,FALSE,nullptr)};
-        write.hEvent=done.get();
-        DWORD n=0;
-        if (!done || (!WriteFile(file.get(),data.data(),DWORD(data.size()),&n,&write) &&
-            (GetLastError()!=ERROR_IO_PENDING || !GetOverlappedResult(file.get(),&write,&n,TRUE))) ||
-            n!=data.size()) failed();
+    // Kryo's non-ASCII length counts UTF-16 code units plus one.
+    int count=first&63;
+    if(first&64) {
+        unsigned extra=var();
+        if(extra>0xffffff) fail();
+        count+=extra<<6;
     }
-    ~Input() {
-        CancelIoEx(file.get(),&request);
-        DWORD n=0;
-        GetOverlappedResult(file.get(),&request,&n,TRUE);
-    }
-};
-
-struct Session {
-    fs::path dir;
-    Handle process,output,finished;
-    std::unique_ptr<Input> input;
-    int remaining=0;
-    Session() {
-        GUID id{};
-        wchar_t name[40]{};
-        if (FAILED(CoCreateGuid(&id)) || !StringFromGUID2(id,name,40)) failed();
-        dir=fs::temp_directory_path()/(std::wstring(L"SpineAE-")+name);
-        if (!fs::create_directory(dir)) failed();
-    }
-    ~Session() {
-        if (process && WaitForSingleObject(process.get(),0)==WAIT_TIMEOUT) TerminateProcess(process.get(),1);
-        input.reset();
-        if (process) WaitForSingleObject(process.get(),2000);
-        if (finished) WaitForSingleObject(finished.get(),2000);
-        std::error_code ec;
-        fs::remove_all(dir,ec);
-    }
-    static const wchar_t* slot(int n) { return n%2?L"b.spine":L"a.spine"; }
-    void start(const std::wstring& version) {
-        auto exe=launcher();
-        // Through 4.2 the CLI finishes each export before opening the next
-        // input. 4.3 batches all input reads, so warm up one command at a time.
-        remaining=version==L"4.2.xx"?512:1;
-        input.reset();
-        input=std::make_unique<Input>(dir/slot(remaining));
-        auto args=L"\""+exe.wstring()+L"\" -u "+version;
-        for (int i=remaining;i>0;--i) args.append(L" -i ").append(slot(i)).append(L" -o out -e json");
-        STARTUPINFOEXW si{};
-        si.StartupInfo.cb=sizeof(STARTUPINFOW);
-        // For a single export, read the CLI's completion line instead of
-        // making the renderer wait for JVM shutdown. Inherit only this pipe.
-        Handle writer;
-        std::vector<BYTE> storage;
-        if (remaining==1) {
-            HANDLE r,w;
-            if (!CreatePipe(&r,&w,nullptr,0)) failed();
-            output.reset(r);
-            writer.reset(w);
-            SIZE_T size=0;
-            InitializeProcThreadAttributeList(nullptr,1,0,&size);
-            storage.resize(size);
-            si.lpAttributeList=reinterpret_cast<LPPROC_THREAD_ATTRIBUTE_LIST>(storage.data());
-            si.StartupInfo.cb=sizeof(si);
-            si.StartupInfo.dwFlags=STARTF_USESTDHANDLES;
-            si.StartupInfo.hStdOutput=si.StartupInfo.hStdError=w;
-            if (!SetHandleInformation(w,HANDLE_FLAG_INHERIT,HANDLE_FLAG_INHERIT) ||
-                !InitializeProcThreadAttributeList(si.lpAttributeList,1,0,&size)) failed();
-            if (!UpdateProcThreadAttribute(si.lpAttributeList,0,PROC_THREAD_ATTRIBUTE_HANDLE_LIST,
-                                           &si.StartupInfo.hStdOutput,sizeof(HANDLE),nullptr,nullptr)) {
-                DeleteProcThreadAttributeList(si.lpAttributeList);
-                failed();
-            }
+    auto continuation=[&] {
+        int c=u8();
+        if((c&192)!=128) fail();
+        return c&63;
+    };
+    auto unit=[&] {
+        int c=u8();
+        if(c<128) return c;
+        if(c<192 || c>=240) fail();
+        int a=continuation();
+        return c<224?((c&31)<<6)|a:((c&15)<<12)|(a<<6)|continuation();
+    };
+    for(int i=1;i<count;++i) {
+        int cp=unit();
+        if(cp>=0xd800 && cp<=0xdfff) {
+            if(++i>=count || cp>=0xdc00) fail();
+            int lo=unit();
+            if(lo<0xdc00 || lo>0xdfff) fail();
+            cp=0x10000+((cp-0xd800)<<10)+lo-0xdc00;
         }
-        PROCESS_INFORMATION pi{};
-        DWORD flags=CREATE_NO_WINDOW|(writer?EXTENDED_STARTUPINFO_PRESENT:0);
-        bool started=!exe.empty() && CreateProcessW(exe.c_str(),args.data(),nullptr,nullptr,writer!=nullptr,flags,
-                                                    nullptr,dir.c_str(),&si.StartupInfo,&pi);
-        if (si.lpAttributeList) DeleteProcThreadAttributeList(si.lpAttributeList);
-        if (!started)
-            throw std::runtime_error(tr("请安装并激活 Spine，或设置 SAE_SPINE_CLI 指向 Spine.com",
-                                        "Install and activate Spine or set SAE_SPINE_CLI to Spine.com."));
-        process.reset(pi.hProcess);
-        CloseHandle(pi.hThread);
+        if(cp>=65536) out+=char(240|(cp>>18));
+        if(cp>=2048) out+=char((cp>=65536?128:224)|((cp>>12)&63));
+        if(cp>=128) out+=char((cp>=2048?128:192)|((cp>>6)&63));
+        out+=char(cp<128?cp:128|(cp&63));
     }
-    void complete() {
-        auto deadline=GetTickCount64()+60000;
-        std::string tail;
-        while (output && WaitForSingleObject(process.get(),2)==WAIT_TIMEOUT) {
-            if (GetTickCount64()>=deadline) failed();
-            DWORD n=0;
-            if (!PeekNamedPipe(output.get(),nullptr,0,nullptr,&n,nullptr)) break;
-            if (!n) continue;
-            char buf[4096];
-            if (!ReadFile(output.get(),buf,sizeof(buf),&n,nullptr)) break;
-            tail.append(buf,n);
-            if (tail.find("\nComplete.\r\n")!=tail.npos) {
-                finished=std::move(process);
-                return;
-            }
-            if (tail.size()>16) tail.erase(0,tail.size()-16);
-        }
-        DWORD code=1;
-        if (WaitForSingleObject(process.get(),60000)!=WAIT_OBJECT_0 ||
-            !GetExitCodeProcess(process.get(),&code) || code) failed();
-    }
-    std::vector<uint8_t> convert(const std::wstring& version,const std::vector<uint8_t>& data) {
-        if (!input || WaitForSingleObject(process.get(),0)!=WAIT_TIMEOUT) start(version);
-        std::unique_ptr<Input> next;
-        if (--remaining) next=std::make_unique<Input>(dir/slot(remaining));
-        input->supply(data);
-        input=std::move(next);
-        if (input) {
-            HANDLE wait[]={process.get(),input->event.get()};
-            if (WaitForMultipleObjects(2,wait,FALSE,60000)!=WAIT_OBJECT_0+1) failed();
-        } else complete();
-        fs::remove(dir/slot(remaining+1));
-        auto out=dir/L"out";
-        fs::path json;
-        if (!fs::is_directory(out)) failed();
-        for (auto& f:fs::directory_iterator(out)) {
-            if (f.path().extension()!=L".json") continue;
-            if (!json.empty()) throw std::runtime_error(tr("请选择只导出一个骨架的工程",
-                                                          "Choose a project with one exported skeleton."));
-            json=f.path();
-        }
-        if (json.empty()) failed();
-        auto bytes=read(json);
-        fs::remove(json);
-        if (!remaining) start(version);
-        return bytes;
-    }
-};
-std::mutex readersMutex;
-std::map<std::wstring,std::unique_ptr<Session>> sessions;
+    return out;
 }
 
-std::vector<uint8_t> readProject(const std::string& version,const std::vector<uint8_t>& data) {
-    std::lock_guard lock(readersMutex);
-    auto line=version.substr(0,3);
-    std::wstring editor;
-    if (version=="legacy" || line<="4.2") editor=L"4.2.xx";
-    else if (line=="4.3") editor=L"4.3.xx";
-    else if (line=="5.0") editor.assign(version.begin(),version.end());
-    else failed();
-    auto& session=sessions[editor];
-    try {
-        if (!session) session=std::make_unique<Session>();
-        return session->convert(editor,data);
-    } catch (...) {
-        session.reset();
-        throw;
+std::string Reader::str() {
+    auto* s=read(3);
+    return s?s->value.get<std::string>():std::string{};
+}
+
+Node* Reader::obj(Node& n,int tag,int type) {
+    auto* next=read(type);
+    n.links[tag]=next;
+    return next;
+}
+
+std::string Node::name() const {
+    auto& key=get(type==35?2:1);
+    std::string result=key.is_string()?key.get<std::string>():std::string{};
+    int tag;
+    switch(type) {
+    case 13: tag=16;break;
+    case 18: tag=7;break;
+    case 34: tag=5;break;
+    case 35: tag=10;break;
+    case 56: case 65: case 72: case 121: case 147: tag=32;break;
+    default: return result;
     }
+    int depth=0;
+    for(auto* f=ref(tag);f && f->type==108;f=f->ref(3)) {
+        if(++depth>128) throw std::runtime_error("Invalid Spine folder");
+        if(auto prefix=f->name();!prefix.empty()) result=prefix+"/"+result;
+    }
+    return result;
+}
+
+static bool isValue(int type) {
+    switch(type) {
+    case 3: case 15: case 16: case 17: case 30: case 38: case 41: case 47:
+    case 134: case 135: case 136: case 137: case 138: case 139: case Ranges: case Empty:
+    case 116: case EnumArray: case StringArray: case Enum: case FloatArray: case Bounds: case Property: return true;
+    default: return false;
+    }
+}
+
+Node* Reader::read(int type) {
+    if(!type) {
+        type=var();
+        if(!type) return nullptr;
+        if(type<0 || type>=Enum) fail();
+    }
+    int index=var();
+    if(!index) return nullptr;
+    // 0 is null, 1 starts a new record and larger indices refer back.
+    // Later 4.2 saves split value objects from the scene object table.
+    auto& table=schema>=48 && isValue(type)?values:refs;
+    if(index!=1) {
+        if(size_t(index)>=table.size() || table[index]->type!=type) fail();
+        return table[index];
+    }
+    if(++depth>384 || nodes.size()>2000000) fail();
+    Node& n=nodes.emplace_back();
+    n.type=type;
+    table.push_back(&n);
+    int parent=kind,tag=field;
+    kind=type;
+    field=-1;
+    switch(type) {
+    case 3: n.value=text(); break;
+    case 15: case 38: {
+        int count=var();
+        if(count<0 || size_t(count)>data.size()-pos) fail();
+        for(int i=0;i<count;++i) {
+            auto* child=read();
+            if(!child) fail();
+            n.items.push_back(child);
+            if(type==38) read();
+        }
+        break;
+    }
+    case 16: case 17: case 47: case FloatArray: case Bounds: {
+        int count=var();
+        if(count<0) fail();
+        if(type==FloatArray || type==Bounds) --count;
+        if(size_t(count)>data.size()-pos) fail();
+        n.value=Json::array();
+        for(int i=0;i<count;++i) {
+            if(type==16) n.value.push_back(var());
+            else if(type==47) { int hi=u8(); n.value.push_back(hi*256+u8()); }
+            else n.value.push_back(f32());
+        }
+        break;
+    }
+    case 30: {
+        std::string color;
+        for(int i=0;i<4;++i) {
+            int b=u8();
+            color+="0123456789abcdef"[b>>4];
+            color+="0123456789abcdef"[b&15];
+        }
+        n.value=color;
+        break;
+    }
+    case 48: {
+        int size=var();
+        if(size<1 || size>256) fail();
+        for(int i=1;i<size;++i) read();
+        break;
+    }
+    case 41: f32();f32();f32();break;
+    case 120: case Enum: n.value=var();break;
+    case Empty: break;
+    case StringArray: case EnumArray: {
+        int count=var();
+        if(count<1 || size_t(count-1)>data.size()-pos) fail();
+        for(int i=1;i<count;i++) {
+            if(type==StringArray) text();
+            else read(Enum);
+        }
+        break;
+    }
+    default:
+        if(animationData(*this,n) || constraintData(*this,n)) break;
+        int count=var();
+        if(count<0 || count>256) fail();
+        for(int i=0;i<count;++i) {
+            field=var();
+            if(field<0 || field>255) fail();
+            parse(n,field);
+            // Once the complete skeleton list, FPS and version are known,
+            // the remaining editor preferences have no effect on playback.
+            if(type==Project && n.ref(0) && n.get(2).is_number() && (schema<5 || schema>12 || n.get(20).is_string())) break;
+        }
+    }
+    kind=parent;
+    field=tag;
+    --depth;
+    return &n;
+}
+
+void Reader::parse(Node& n,int tag) {
+    auto object=[&](int type=0) { obj(n,tag,type); };
+    auto number=[&] { n.fields[tag]=f32(); };
+    auto flag=[&] { n.fields[tag]=bool(u8()); };
+    auto string=[&] { n.fields[tag]=str(); };
+    if(tag==126) return flag();
+    switch(n.type) {
+    case Project:
+        switch(tag) {
+        case 0: case 6: case 7: case 9: case 14: case 16: case 29: case 30: case 31: case 33: case 36: return object();
+        case 2: fps=f32();n.fields[2]=fps;return;
+        case 8: case 15: case 17: case 32: case 34: return number();
+        case 10: case 11: case 12: case 18: return object();
+        case 4: case 39: case 28: case 35: case 37: case 38: case 40:
+        case 42: case 43: case 44: case 45: return flag();
+        case 1: case 13: case 19: case 20: return string();
+        case 41: n.fields[tag]=var();return;
+        }
+        break;
+    case 11: // Skeleton
+        switch(tag) {
+        case 0: return object(Project);
+        case 1: case 3: case 34: return string();
+        case 33: return object(34);
+        case 2: case 11: case 12: case 17: case 35: case 42: case 43: case 47: case 48: case 50: case 52: case 53: return flag();
+        case 24: return object(Bounds);
+        case 46: return number();
+        case 4: case 5: case 6: case 7: case 8: case 10: case 13: case 14: case 16:
+        case 22: case 23: case 25: case 26: case 27: case 28: case 29: case 30:
+        case 31: case 32: case 36: case 37: case 38: case 40: case 41: case 44:
+        case 45: case 49: case 51: return object();
+        }
+        break;
+    case 12: // Bone
+        switch(tag) {
+        case 0: return object(11);
+        case 1: case 28: return string();
+        case 2: case 15: case 16: case 19: case 20: case 21: case 22: case 29: case 30: return flag();
+        case 3: return object(12);
+        case 17: case 31: return object();
+        case 27: case 32: return object(Enum);
+        }
+        if((tag>=4 && tag<=14) || (tag>=23 && tag<=26) || tag==33 || tag==34) return number();
+        break;
+    // Directory history and saved export settings can precede the skeleton.
+    // Consume these records to preserve alignment and reference numbering.
+    case 85:
+        if(tag==0) {var();return;}
+        if(tag==1) return object();
+        break;
+    case 86:
+        if(tag==0) return string();
+        if(tag==1) {for(int i=0;i<10;++i) if(u8()<128) return;fail();}
+        if(tag==2) return flag();
+        break;
+    case 60: case 61: case 62: case 66: case 90: case 91:
+        if(n.type==60?(tag==1 || tag==2):(n.type==61 || n.type==90)?tag==0:
+            n.type==62?tag<=2:tag<=1) return string();
+        if((n.type==62 && tag==5) || (n.type==66 && tag==4)) return object();
+        n.fields[tag]=var();return;
+    case 92: case 94:
+        switch(tag) {
+        case 0: case 2: case 4: case 127: return string();
+        case 17: case 41: return object();
+        case 1: case 3: case 5: case 26: case 40: case 47: return object(Enum);
+        case 13: case 18: case 28: case 30: case 32: case 43: case 44: return number();
+        default: var();return;
+        }
+    case 89:
+        if(tag<=1 || tag==6 || tag==7 || tag==127) return string();
+        if(tag==5) return object();
+        var();return;
+    case 100:
+        switch(tag) {
+        case 14: case 31: return string();
+        case 15: return number();
+        case 19: return object(FloatArray);
+        case 20: return object(StringArray);
+        case 21: return object(EnumArray);
+        case 26: case 27: case 28: case 29: case 30: case 40: return object(Enum);
+        default: var();return;
+        }
+    case 80:
+        if(tag==0) { n.fields[tag]=var(); return; }
+        break;
+    case 108:
+        switch(tag) {
+        case 0: return flag();
+        case 1: return string();
+        case 2: return object(11);
+        case 3: case 4: case 5: case 6: return object();
+        }
+        break;
+    default:
+        if(skinField(*this,n,tag) || animationField(*this,n,tag) || constraintField(*this,n,tag)) return;
+    }
+    fail();
+}
+
+static std::vector<uint8_t> decompress(const std::vector<uint8_t>& bytes) {
+    z_stream z{};
+    z.next_in=const_cast<Bytef*>(bytes.data());
+    z.avail_in=static_cast<uInt>(bytes.size());
+    if(inflateInit2(&z,-MAX_WBITS)!=Z_OK) throw std::runtime_error("inflateInit2");
+    struct End { z_stream& z; ~End() { inflateEnd(&z); } } end{z};
+    std::vector<uint8_t> data;
+    do {
+        if(data.size()>=256*1024*1024) break;
+        data.resize(data.size()+65536);
+        z.next_out=data.data()+z.total_out;
+        z.avail_out=65536;
+        int status=inflate(&z,Z_NO_FLUSH);
+        if(status==Z_STREAM_END) { data.resize(z.total_out); return data; }
+        if(status!=Z_OK) break;
+    } while(true);
+    throw std::runtime_error(tr("Spine 工程损坏或过大","Invalid or oversized Spine project"));
+}
+
+// Use the runtime's JSON in memory. This keeps editor-only record types
+// out of the engine and allows normal texture discovery and validation.
+static Json convert(Reader& r,Node& sk) {
+    Json out;
+    out["skeleton"]={{"spine",r.line>=43?"4.3.26":"4.2.43"},{"fps",r.fps},{"images",sk.get(3)}};
+    if(sk.get(34).is_string()) out["skeleton"]["audio"]=sk.get(34);
+    if(sk.get(46).is_number()) out["skeleton"]["referenceScale"]=sk.get(46);
+    Json& bones=out["bones"]=Json::array();
+    for(auto* b:sk.list(4)) {
+        if(b->type!=12) r.fail();
+        Json item={{"name",b->name()}};
+        if(auto* parent=b->ref(3)) item["parent"]=parent->name();
+        for(auto [tag,key]:std::initializer_list<std::pair<int,const char*>>{
+            {9,"length"},{10,"x"},{11,"y"},{12,"rotation"},{13,"scaleX"},{14,"scaleY"},{23,"shearX"},{25,"shearY"}})
+            if(b->get(tag).is_number()) item[key]=b->get(tag);
+        if(!b->list(31).empty()) item["skin"]=true;
+        if(auto* mode=b->ref(27)) {
+            static constexpr const char* modes[]={"normal","onlyTranslation","noRotationOrReflection",
+                                                  "noScale","noScaleOrReflection"};
+            int index=mode->value.get<int>();
+            if(index<1 || index>5) r.fail();
+            if(index!=1) item["inherit"]=modes[index-1];
+        } else if(b->get(15)==false || b->get(16)==false) {
+            item["inherit"]=b->get(16)==false?
+                (b->get(15)==false?"onlyTranslation":"noRotationOrReflection"):"noScale";
+        }
+        bones.push_back(std::move(item));
+    }
+    r.kind=56;
+    constraints(r,sk,out);
+    r.kind=13;
+    skins(r,sk,out);
+    r.kind=18;
+    animations(r,sk,out);
+    return out;
 }
 }
 
-void sae::closeProjectReaders() {
-    std::lock_guard lock(assets::readersMutex);
-    assets::sessions.clear();
+std::vector<uint8_t> readProject(const fs::path& path,std::string& version,const std::vector<uint8_t>& bytes) {
+    auto data=project::decompress(bytes);
+    project::Reader r{data};
+    r.schema=r.u8();
+    r.line=version=="legacy"?35:(version[0]-'0')*10+version[2]-'0';
+    if(r.schema>5) r.pos+=4;
+    if(r.schema>12) r.text();
+    if(r.schema>=17) r.u8();
+    if(r.schema>=72) r.pos+=16;
+    auto* root=r.read(project::Project);
+    if(!root || !root->ref(0) || root->ref(0)->type!=15) r.fail();
+    if(version=="legacy" && root->get(20).is_string()) version=root->get(20).get<std::string>();
+    // A source holds one skeleton. Only resolve a multi-skeleton project
+    // automatically when the file stem identifies a unique skeleton.
+    project::Node* skeleton=nullptr;
+    const auto& rigs=root->list(0);
+    for(auto* rig:rigs) {
+        if(rig->type!=11 || rig->ref(0)!=root) r.fail();
+        if(rigs.size()==1 || rig->name()==path.stem().u8string()) {
+            if(skeleton) r.fail();
+            skeleton=rig;
+        }
+    }
+    if(!skeleton) throw std::runtime_error(tr("多骨架工程需要与工程同名的骨架",
+                                            "A multi-skeleton project needs a skeleton matching its filename."));
+    if(skeleton->list(4).empty()) r.fail();
+    auto json=convert(r,*skeleton).dump();
+    return {json.begin(),json.end()};
+}
 }

@@ -89,7 +89,6 @@ struct WorkingSpace {
 void buildMipmaps(Asset&);
 Asset workingTextures(const Asset&,const WorkingSpace&,Alpha,uint64_t revision);
 Asset loadAsset(const fs::path& file,const AssetLinks& links={});
-void closeProjectReaders();
 uint64_t fileStamp(const fs::path& file);
 Texture decode(const fs::path& path, std::optional<bool> declared);
 void writePng(const fs::path& path, int width, int height, const uint8_t* rgba);
