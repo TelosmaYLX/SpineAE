@@ -258,8 +258,31 @@ static void compareForces(bool editControl=false) {
         CHECK_NEAR(bone.c,1.5,.001); CHECK_NEAR(bone.d,0,.001);
     }
 }
+#if SAE_VERSION == 42
+static void betaPhysicsLimit() {
+    const char page[]="shape.png\nsize: 2,1\nfilter: Nearest,Nearest\ntile01\n  bounds: 0,0,1,1\n";
+    spine::Atlas atlas(page,sizeof(page)-1,"",nullptr,false);
+    auto limit=[&](const char* version,bool explicitValue=false) {
+        auto json=springJson(Version::v42,version);
+        if (explicitValue) json.insert(json.find("\"inertia\""),"\"limit\":700,");
+        spine::SkeletonJson reader(&atlas);
+        std::unique_ptr<spine::SkeletonData> data(reader.readSkeletonData(json.c_str()));
+        CHECK(data && data->getPhysicsConstraints().size()==1);
+        return data->getPhysicsConstraints()[0]->getLimit();
+    };
+    CHECK(limit("4.2.32-beta")==500);
+    CHECK(limit("4.2.43-beta")==500);
+    CHECK(limit("4.2.43-beta",true)==700);
+    CHECK(limit("4.2.61-beta")==5000);
+    CHECK(limit("4.2.32")==5000);
+}
+#endif
+
 int main() {
     return runTest([] {
+#if SAE_VERSION == 42
+        betaPhysicsLimit();
+#endif
         comparePlayback(0);
         comparePlayback(.2);
         comparePlayback(0,true);

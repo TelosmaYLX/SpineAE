@@ -761,8 +761,59 @@ static void arbitraryBoneControl(Version version,const std::string& tag) {
     }
 }
 
+static void betaJsonFields() {
+    auto load=[](const std::string& json) {
+        auto asset=fixture();
+        asset.bytes.assign(json.begin(),json.end());
+        asset.header=identify(asset.bytes.data(),asset.bytes.size());
+        asset.bytes.push_back(0);
+        return std::make_shared<Source>(std::move(asset));
+    };
+    auto tint=load(R"({"skeleton":{"spine":"4.0.05-beta"},"bones":[{"name":"root"}],
+        "slots":[{"name":"slot","bone":"root","attachment":"tile01"}],
+        "skins":[{"name":"default","attachments":{"slot":{"tile01":{"width":8,"height":8}}}}],
+        "animations":{"tint":{"slots":{"slot":{"color":[{"color":"ff0000ff"},{"time":1,"color":"ffffffff"}]}}}}})");
+    Playback play;
+    play.tracks[0].actions={{0,"tint"}};
+    auto player=tint->checkout();
+    auto frame=player.sample(Timeline(tint->rig(),play),0);
+    CHECK(frame.draw_count==1 && frame.draws[0].light.g==0);
+
+    auto shared=load(R"({"skeleton":{"spine":"4.0.05-beta"},
+        "bones":[{"name":"root"},{"name":"tip","parent":"root"}],
+        "transform":[{"name":"follow","bones":["tip"],"target":"root","x":20,"y":40,"translateMix":0.25}]})");
+    auto sharedPlayer=shared->checkout();
+    auto base=sharedPlayer.sample(Timeline(shared->rig(),{}),0,SA_POSE);
+    CHECK_NEAR(base.bones[1].x,5,1e-5);
+    CHECK_NEAR(base.bones[1].y,10,1e-5);
+
+    auto inherit=load(R"({"skeleton":{"spine":"4.2.32-beta"},"bones":[{"name":"root","scaleX":2},
+        {"name":"child","parent":"root","transform":"onlyTranslation"}],
+        "slots":[{"name":"folder/slot","bone":"child"}],
+        "skins":[{"name":"default","attachments":{"slot":{"tile01":{"width":8,"height":8}}}}],
+        "animations":{"show":{"slots":{"slot":{"attachment":[{"name":"tile01"},{"time":1}]}}}}})");
+    play.tracks[0].actions={{0,"show"}};
+    auto child=inherit->checkout();
+    auto shown=child.sample(Timeline(inherit->rig(),play),0);
+    CHECK(shown.draw_count==1 && shown.bone_count==2);
+    CHECK_NEAR(shown.bones[1].a,1,1e-5);
+    expectError([&]{
+        load(R"({"skeleton":{"spine":"4.2.32-beta"},"bones":[{"name":"root"}],
+            "slots":[{"name":"a/slot","bone":"root"},{"name":"b/slot","bone":"root"}],
+            "skins":[{"name":"default","attachments":{"slot":{"tile01":{"width":8,"height":8}}}}]})");
+    },"Slot not found");
+
+    auto linked=load(R"({"skeleton":{"spine":"4.3.29-beta"},"bones":[{"name":"root"}],
+        "slots":[{"name":"slot","bone":"root","attachment":"tile02"}],
+        "skins":[{"name":"default","attachments":{"slot":{
+          "tile01":{"type":"mesh","uvs":[0,0,1,0,0,1],"triangles":[0,1,2],"vertices":[0,0,8,0,0,8],"hull":3},
+          "tile02":{"type":"linkedmesh","parent":"tile01"}}}}]})");
+    CHECK(linked->checkout().sample(Timeline(linked->rig(),{}),0).vertex_count==3);
+}
+
 int wmain(int argc,wchar_t** argv) {
     return runTest([&]{
+        betaJsonFields();
         dynamicControls(Version::v38,"3.8.99");
         dynamicControls(Version::v42,"4.2.43");
         sliderSource(Version::v43,"4.3.0",false);
@@ -799,10 +850,20 @@ int wmain(int argc,wchar_t** argv) {
         sequenceAndPoints();
         Asset legacy;
         legacy.header={Version::v38,"3.8.99",false};
-        const char json[]=R"({"skeleton":{"spine":"3.8.99"},"bones":[{"name":"root"}],"skins":[{"name":"default"}]})";
+        const char json[]=R"({"skeleton":{"spine":"3.8.99"},
+            "bones":[{"name":"root","skin":false},{"name":"sword","parent":"root","skin":true}],
+            "skins":[{"name":"default"},{"name":"weapon","bones":["sword"]}]})";
         legacy.bytes.assign(json,json+sizeof(json));
         auto emptySkin=std::make_shared<Source>(std::move(legacy));
         CHECK(emptySkin->rig().skins.at(0)=="default");
+        {
+            auto player=emptySkin->checkout();
+            Playback play;
+            auto base=player.sample(Timeline(emptySkin->rig(),play),0,SA_POSE);
+            CHECK(base.bone_count==2 && base.bones[0].active && !base.bones[1].active);
+            play.skins={"weapon"};
+            CHECK(player.sample(Timeline(emptySkin->rig(),play),0,SA_POSE).bones[1].active);
+        }
         {
             // Spine 3.8.75 uses the same JSON/binary format as other 3.8 exports.
             const char json75[]=R"({"skeleton":{"spine":"3.8.75"},"bones":[{"name":"root"}],"skins":[{"name":"default"}]})";

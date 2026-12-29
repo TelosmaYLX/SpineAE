@@ -81,12 +81,79 @@ if line == '3.7':
     binary = patch(binary, '/* Skip bone color. */\n\t\t\treadInt(input);', 'readColor(input, data->getColor());')
 if line == '3.8':
     binary = patch(binary, 'readInt(input); /* Skip bone color. */', 'readColor(input, data->getColor());')
+    # 3.8 getBoolean falls back to the default for JSON literals, leaving
+    # skin-required bones and constraints active without their skin.
+    reader = (source / 'src/spine/Json.cpp').read_text(encoding='utf8')
+    number = 'if (value->_type == JSON_NUMBER) return value->_valueFloat != 0;'
+    reader = patch(reader, number, number + '''
+        if (value->_type == JSON_FALSE) return false;
+        if (value->_type == JSON_TRUE) return true;''')
+    write('Json.cpp', reader.encode())
     # 3.8.75 uses the same JSON and binary schema as other 3.8 exports; upstream rejects the tag string only.
     binary = patch(binary, 'if ("3.8.75" == skeletonData->_version)', 'if (false)')
     json = patch(json, 'if ("3.8.75" == skeletonData->_version)', 'if (false)')
     # 3.8 dereferences the attachments map even for skins without attachments.
     json = patch(json, 'attachmentsMap = Json::getItem(skinMap, "attachments")->_child',
                  'attachmentsMap = (item = Json::getItem(skinMap, "attachments")) ? item->_child : nullptr')
+# Early beta exports kept the preceding line's field names.
+if line == '4.0':
+    rgba = 'strcmp(timelineMap->_name, "rgba") == 0'
+    json = patch(json, rgba, rgba + ' || strcmp(timelineMap->_name, "color") == 0')
+    # 4.0.05-beta shared rotation, translation, scale and shear property names with 3.x.
+    for key, old in [('mixRotate', 'rotateMix'), ('mixX', 'translateMix'),
+                     ('mixScaleX', 'scaleMix'), ('mixShearY', 'shearMix')]:
+        for entry in ('constraintMap', 'keyMap', 'nextMap'):
+            json = patch(json, f'Json::getFloat({entry}, "{key}", 1)',
+                         f'Json::getFloat({entry}, "{key}", Json::getFloat({entry}, "{old}", 1))')
+if line == '4.2':
+    json = patch(json, 'Json::getString(boneMap, "inherit", "normal")',
+                 'Json::getString(boneMap, "inherit", Json::getString(boneMap, "transform", "normal"))')
+    # 4.2 beta sometimes qualified slots but omitted folders in skins and timelines.
+    # Prefer exact names and reject ambiguous short names.
+    anchor = 'using namespace spine;'
+    # 4.2.32-beta through 4.2.43-beta omit 500 in both export formats.
+    # By 4.2.61-beta, the omitted limit is 5000. Explicit values always win.
+    limit = anchor + """
+static float defaultPhysicsLimit(const String &version) {
+    const char *tag = version.buffer();
+    return tag && version.length() == 11 && strcmp(tag + 6, "-beta") == 0 &&
+        strcmp(tag, "4.2.32-beta") >= 0 && strcmp(tag, "4.2.43-beta") <= 0 ? 500.f : 5000.f;
+}
+"""
+    binary = patch(binary, anchor, limit)
+    binary = patch(binary, 'readFloat(input) : 5000)', 'readFloat(input) : defaultPhysicsLimit(skeletonData->getVersion()))')
+    json = patch(json, 'Json::getFloat(constraintMap, "limit", 5000)',
+                 'Json::getFloat(constraintMap, "limit", defaultPhysicsLimit(skeletonData->getVersion()))')
+    json = patch(json, anchor, limit + """
+static SlotData *findJsonSlot(SkeletonData *data, const String &name) {
+    if (!name.length()) return nullptr;
+    SlotData *match = data->findSlot(name);
+    const char *version = data->getVersion().buffer();
+    if (match || !version || !strstr(version, "-beta")) return match;
+    auto &slots = data->getSlots();
+    for (size_t i = 0; i < slots.size(); ++i) {
+        const char *path = slots[i]->getName().buffer();
+        const char *slash = path ? strrchr(path, '/') : nullptr;
+        if (slash && strcmp(name.buffer(), slash + 1) == 0) {
+            if (match) return nullptr;
+            match = slots[i];
+        }
+    }
+    return match;
+}
+""")
+    json = patch(json, 'SlotData *slot = skeletonData->findSlot(attachmentsMap->_name);', """
+                    SlotData *slot = findJsonSlot(skeletonData, attachmentsMap->_name);
+                    if (!slot) {
+                        delete skeletonData;
+                        setError(root, "Slot not found: ", attachmentsMap->_name);
+                        return NULL;
+                    }""")
+    json = patch(json, 'int slotIndex = ContainerUtil::findIndexWithName(skeletonData->getSlots(), slotName);',
+                 'SlotData *slot = findJsonSlot(skeletonData, slotName);\n    int slotIndex = slot ? slot->getIndex() : -1;')
+if line == '4.3':
+    json = patch(json, 'Json::getString(map, "source", NULL)',
+                 'Json::getString(map, "source", Json::getString(map, "parent", NULL))')
 if legacy:
     skin = 'data->_length = Json::getFloat(boneMap, "length", 0) * _scale;'
     json = patch(json, skin, skin + """
