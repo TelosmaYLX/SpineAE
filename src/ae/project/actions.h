@@ -23,6 +23,7 @@ bool unusedOverlay(Instance&,size_t track);
 Arrangement arrangement(Instance&,const Comp&,std::vector<Switch> clips);
 void arrange(Instance&,const Request&);
 void toggleContinuousPhysics(Instance&);
+void setWarmupCycles(Instance&,int count);
 void setEmptyTrack(Instance&,size_t track,bool open);
 void toggleTrack(Instance&,size_t track);
 void setSkins(Instance&,const std::vector<std::string>& names,bool key=false);

@@ -286,6 +286,7 @@ void Controller::execute(Request request) try {
     case Command::append:case Command::seek:case Command::drop:case Command::moveSwitch:case Command::removeSwitch:
         arrange(*fx,request);break;
     case Command::continuousPhysics: toggleContinuousPhysics(*fx);break;
+    case Command::warmupCycles: setWarmupCycles(*fx,request.passes);break;
     case Command::addTrack:case Command::closeTrack:
         setEmptyTrack(*fx,request.track,request.command==Command::addTrack);break;
     case Command::enableTrack: toggleTrack(*fx,request.track);break;

@@ -122,7 +122,8 @@ void update(PF_InData& in,PF_ParamDef** params) {
     control(FileButton,b.file.filename().u8string());
     control(ResetTransform);
     bool physicsOff=!params[Physics]->u.bd.value;
-    for (auto p:{MotionGroup,MotionEnabled,Wind,Gravity,Warmup}) control(p,{},physicsOff);
+    for (auto p:{MotionGroup,MotionEnabled,Wind,Gravity}) control(p,{},physicsOff);
+    control(Warmup,{},physicsOff || b.warmupCycles>0);
     for (auto p:{MoveInfluence,TurnInfluence}) control(p,{},physicsOff || !params[MotionEnabled]->u.bd.value);
     for (auto item:guideParams) control(item.param);
     // Visibility is set on the AE streams by the binding operation. Only

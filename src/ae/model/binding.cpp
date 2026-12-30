@@ -131,6 +131,7 @@ std::string Binding::encode() const {
     if (!owner && !parts.empty() && splitMaster) data["splitMaster"]=splitMaster;
     if (markerRevision) data["markers"]=markerRevision;
     if (!continuousPhysics) data["continuousPhysics"]=false;
+    if (warmupCycles) data["warmupCycles"]=warmupCycles;
     if (!skinSets.empty()) data["skinSets"]=skinSets;
     if (!soloSlots.empty()) data["soloSlots"]=soloSlots;
     if (!hiddenSlots.empty()) data["hiddenSlots"]=hiddenSlots;
@@ -196,6 +197,7 @@ Binding Binding::decode(std::string_view data) {
     if (b.output>b.parts.size()) throw std::runtime_error(tr("分层索引无效","Invalid split index"));
     validateParts(b.parts);
     b.continuousPhysics=j.value("continuousPhysics",true);
+    b.warmupCycles=std::clamp(j.value("warmupCycles",0),0,maxWarmupCycles);
     if (j.contains("skinSets")) j.at("skinSets").get_to(b.skinSets);
     if (j.contains("soloSlots")) j.at("soloSlots").get_to(b.soloSlots);
     if (j.contains("hiddenSlots")) j.at("hiddenSlots").get_to(b.hiddenSlots);

@@ -227,6 +227,21 @@ void toggleContinuousPhysics(Instance& fx) {
     syncViews(fx,b);
     fx.write(b);
 }
+void setWarmupCycles(Instance& fx,int count) {
+    if (count<0 || count>maxWarmupCycles) throw std::runtime_error(tr("预热次数无效","Invalid warm-up count"));
+    auto b=fx.read();
+    if (count==b.warmupCycles) return;
+    if (count) {
+        double period=fx.playback(b).sequenceDuration();
+        if (!period) throw std::runtime_error(tr("请先开启循环并设置片段时长","Enable looping and set clip durations first"));
+        if (period*count>SA_MAX_WARMUP_SECONDS)
+            throw std::runtime_error(tr("预热时间过长，请减少循环次数","Warm-up too long. Choose fewer cycles."));
+    }
+    b.warmupCycles=count;
+    Undo undo(fx.host,tr("设置 Spine 物理预热","Set Spine physics warm-up"));
+    syncViews(fx,b);
+    fx.write(b);
+}
 void setEmptyTrack(Instance& fx,size_t track,bool open) {
     if (!unusedOverlay(fx,track)) return;
     auto b=fx.read();

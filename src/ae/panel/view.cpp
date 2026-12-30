@@ -198,7 +198,7 @@ View::~View() {
 }
 void View::settings() {
     Menu menu;
-    constexpr int continuous=1,check=2,relink=3,zh=5,en=6,workArea=7,simplify=8,collect=9,autoImport=10;
+    constexpr int continuous=1,check=2,relink=3,zh=5,en=6,workArea=7,simplify=8,collect=9,autoImport=10,warmup=11;
     menu.add(MF_STRING,check,tr(L"检查工程素材",L"Check project assets"));
     menu.add(MF_STRING,relink,tr(L"批量重定位",L"Relink assets"));
     menu.add(MF_STRING,collect,labels::importAssets());
@@ -208,8 +208,12 @@ void View::settings() {
     auto options=bakeOptions();
     menu.add(options.workArea?MF_CHECKED:MF_STRING,workArea,tr(L"仅烘焙 AE 工作区",L"Bake AE work area only"));
     menu.add(options.simplify?MF_CHECKED:MF_STRING,simplify,tr(L"自动精简烘焙关键帧",L"Simplify baked keyframes"));
+    auto cycles=[](int n){return std::to_wstring(n)+tr(L" 个循环",n==1?L" cycle":L" cycles");};
     if (state.rig && !state.rig->physics.empty()) {
         menu.add(state.binding.continuousPhysics?MF_CHECKED:MF_STRING,continuous,tr(L"连续物理（当前图层）",L"Continuous physics (this layer)"));
+        int count=state.binding.warmupCycles;
+        auto mode=count?cycles(count):tr(L"按秒",L"Seconds");
+        menu.add(MF_STRING,warmup,(tr(L"物理预热 · ",L"Physics warm-up · ")+mode+L"…").c_str());
     }
     menu.add(MF_SEPARATOR,0,nullptr);
     auto selected=preferredLanguage();
@@ -252,6 +256,21 @@ void View::settings() {
         return;
     }
     if (choice==continuous) {send(Command::continuousPhysics);return;}
+    if (choice==warmup) {
+        Menu modes;
+        int current=state.binding.warmupCycles;
+        modes.add(!current?MF_CHECKED:0,1,tr(L"按秒（效果控件）",L"Seconds (Effect Controls)"));
+        modes.add(MF_SEPARATOR,0,nullptr);
+        for (int i=1;i<=maxWarmupCycles;++i)
+            modes.add(current==i?MF_CHECKED:0,i+1,cycles(i).c_str());
+        int count=modes.show(root,{r.right,r.bottom},true)-1;
+        if (count>=0 && count!=current) {
+            Request request{Command::warmupCycles,state.layer};
+            request.passes=count;
+            submit(std::move(request));
+        }
+        return;
+    }
     if (!choice || choice==zoom) return;
     setZoom(choice);
     RegSetKeyValueW(HKEY_CURRENT_USER,preferences,L"Zoom",REG_DWORD,&zoom,sizeof(zoom));
@@ -365,6 +384,7 @@ void View::update(ConsoleState next) {
         state.binding.media==next.binding.media &&
         state.period==next.period &&
         state.binding.continuousPhysics==next.binding.continuousPhysics &&
+        state.binding.warmupCycles==next.binding.warmupCycles &&
         state.error==next.error &&
         state.eventsDirty==next.eventsDirty && state.dirty==next.dirty && state.guides==next.guides) {
         if (state.lanes==next.lanes) return;

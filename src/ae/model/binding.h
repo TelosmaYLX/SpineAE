@@ -12,6 +12,7 @@ inline constexpr char viewMatchName[]="SpineAE View";
 inline constexpr auto& effectName=matchName;
 inline constexpr char bakeTagPrefix[]="SpineAE bake/";
 inline constexpr char shapeTagPrefix[]="SpineAE shape/";
+inline constexpr int maxWarmupCycles=10;
 struct Target {
     std::string name,slot; // Empty slot denotes a bone.
     bool operator==(const Target& rhs) const { return name==rhs.name && slot==rhs.slot; }
@@ -120,6 +121,7 @@ struct Binding {
     int owner=0;      // parent layer for a slice
     size_t output=0;  // 0 = master, 1..parts.size() = child
     bool continuousPhysics=true;
+    int warmupCycles=0;
     bool hasDrivers() const {
         return !ikDrivers.empty() || !boneDrivers.empty() || !sliderDrivers.empty() ||
                !pathDrivers.empty() || !transformDrivers.empty();

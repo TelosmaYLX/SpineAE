@@ -1013,6 +1013,12 @@ void stable() {
         }
     } preheat;
     CHECK_NEAR(preheat.playback(b).warmup,.75,1e-9);
+    CHECK(restored.warmupCycles==0);
+    auto cycles=b;
+    cycles.warmupCycles=3;
+    auto cycleSettings=preheat.playback(Binding::decode(cycles.encode()));
+    CHECK(cycleSettings.warmupCycles==3);
+    CHECK_NEAR(cycleSettings.warmup,.75,1e-9);
     CHECK(restored.continuousPhysics && v.playback(restored).continuousPhysics);
     auto alternate=b;
     alternate.continuousPhysics=false;

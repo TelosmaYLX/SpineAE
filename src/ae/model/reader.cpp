@@ -104,6 +104,7 @@ Playback Reader::playback(const Binding& binding) {
     result.physics=value(Physics,0)!=0;
     result.continuousPhysics=binding.continuousPhysics;
     result.warmup=value(Warmup,0);
+    result.warmupCycles=binding.warmupCycles;
     result.wind=curve(Wind);
     result.gravity=curve(Gravity);
     // AE popup indices start at 1. The runtime expects a 0/1 override flag.
