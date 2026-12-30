@@ -14,6 +14,7 @@ struct Run {
     SPBasicSuite* basic;
     AEGP_PluginID id;
     fs::path out;
+    std::string scene=getenv("SAE_QA_SCENE");
     int state=0,frameWaits=0;
     bool picking=false;
     std::shared_ptr<const BonePreview> held;
@@ -26,7 +27,6 @@ struct Run {
     AEGP_Command command=0;
     bool invoked=false;
     ULONGLONG next=0;
-    const std::string scene=getenv("SAE_QA_SCENE");
     bool layersOnly=scene=="layers";
     // The standalone points scene needs only the official sample downloads.
     bool pointsOnly=scene=="points";
@@ -1694,7 +1694,35 @@ struct Run {
     void textures(project::Session&);
     void placement(project::Session&);
     void audio(project::Session&);
+    void nextScene() {
+        fs::path request=_wgetenv(L"SAE_QA_NEXT");
+        std::ifstream input(request);
+        if (!input) return;
+        std::string name,folder;
+        std::getline(input,name);
+        std::getline(input,folder);
+        input.close();
+        fs::remove(request);
+        if (name=="quit") {
+            state=100;
+            script("app.scheduleTask('app.quit()',100,false);");
+            return;
+        }
+        // The registered hook keeps this address. Discard all per-project state.
+        auto output=out.parent_path()/wide(folder);
+        if (folder.empty() || folder.find_first_not_of("abcdefghijklmnopqrstuvwxyz0123456789-")!=std::string::npos ||
+            !fs::is_directory(output)) throw std::runtime_error("Invalid QA report directory");
+        // ExtendScript keeps its own environment. Its frame and project paths must follow the driver.
+        script("var path=new Folder($.getenv('SAE_QA_OUT')).parent.fsName+'/"+folder+"';"
+               "$.setenv('SAE_QA_OUT',path);if($.getenv('SAE_QA_OUT')!=path)throw Error('QA output');");
+        Run fresh{basic,id,output,name};
+        fresh.command=command;
+        fresh.busy=true;
+        *this=std::move(fresh);
+        trace("start");
+    }
     void step() {
+        if (state==-1) return nextScene();
         using namespace project;
         Session h(basic,id);
         // Finish asynchronous PNG writes before changing the project or renderer.
@@ -3500,9 +3528,9 @@ struct Run {
             trace("PASS");
             state=99;
         } else if (state==99) {
-            state=100;
-            script("app.endSuppressDialogs(false);app.project.close(CloseOptions.DO_NOT_SAVE_CHANGES);"
-                   "app.scheduleTask('app.quit()',100,false);return 'done';");
+            script("app.endSuppressDialogs(false);app.project.close(CloseOptions.DO_NOT_SAVE_CHANGES);return 'done';");
+            state=-1;
+            trace("READY");
         }
     }
 };
@@ -3531,7 +3559,7 @@ static A_Err idle(AEGP_GlobalRefcon ref,AEGP_IdleRefcon,A_long* sleep) {
     if (run.state==100 || run.busy) return A_Err_NONE;
     if (GetTickCount64()<run.next) { *sleep=5; return A_Err_NONE; }
     run.busy=true;
-    if (run.state==178 || run.state==142 || run.state==5 || run.state==40 || run.state==46 || run.state==66 || run.state==94 || run.state==0 || run.state==115 || run.state==99) execute(run);
+    if (run.state==-1 || run.state==178 || run.state==142 || run.state==5 || run.state==40 || run.state==46 || run.state==66 || run.state==94 || run.state==0 || run.state==115 || run.state==99) execute(run);
     else {
         run.invoked=false;
         Suite<AEGP_CommandSuite1> cmds(run.basic,kAEGPCommandSuite,kAEGPCommandSuiteVersion1);
@@ -3555,7 +3583,7 @@ extern "C" DllExport A_Err EntryPointFunc(SPBasicSuite* basic,A_long,A_long,AEGP
     using namespace sae;
     using namespace sae::ae;
     auto var=_wgetenv(L"SAE_QA_OUT");
-    if (!var || !_wgetenv(L"SAE_QA_TOKEN")) return A_Err_NONE;
+    if (!var || !_wgetenv(L"SAE_QA_TOKEN") || !_wgetenv(L"SAE_QA_NEXT")) return A_Err_NONE;
     try {
         auto run=std::make_unique<qa::Run>(qa::Run{basic,id,fs::path(var)});
         run->trace("start");
