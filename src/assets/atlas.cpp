@@ -134,7 +134,7 @@ static bool atlasHeader(const std::vector<uint8_t>& bytes) {
            (head.find("size:")!=head.npos && head.find("filter:")!=head.npos);
 }
 
-static Atlas chooseAtlas(const fs::path& file, const Dependencies& deps) {
+static Atlas chooseAtlas(const fs::path& file, const Dependencies& deps, bool project=false) {
     std::vector<fs::path> paths;
     auto collect=[&](const fs::path& dir,bool shared) {
         for (const auto& entry : fs::directory_iterator(dir,fs::directory_options::skip_permission_denied)) {
@@ -157,7 +157,12 @@ static Atlas chooseAtlas(const fs::path& file, const Dependencies& deps) {
         base.resize(base.size()-4);
     size_t best=0;
     for (auto& path : paths) {
-        auto atlas = parseAtlas(path);
+        Atlas atlas;
+        try { atlas=parseAtlas(path); }
+        catch (const std::runtime_error&) {
+            if (project) continue;
+            throw;
+        }
         if (atlas.regions.empty()) continue;
         auto name = stem(path);
         size_t prefix = 0;
@@ -168,6 +173,7 @@ static Atlas chooseAtlas(const fs::path& file, const Dependencies& deps) {
         if (!deps.images.empty()) {
             std::set<std::string> matches;
             for (auto& r : atlas.regions) if (deps.images.count(r.name)) matches.insert(r.name);
+            if (project && matches.size()!=deps.images.size()) continue;
             if (matches.empty() && skeleton != name) continue;
             score += int64_t(matches.size())*100000;
         }
@@ -181,6 +187,7 @@ static Atlas chooseAtlas(const fs::path& file, const Dependencies& deps) {
         });
     };
     auto& selected=candidates[best];
+    if (project && (candidates.size()!=1 || !usable(selected))) return {};
     if (candidates.size()>1 && !usable(selected)) {
         // Some exports share a single PNG between multiple differently packed atlases.
         // Accept another packing only if every original attachment is present.
@@ -214,11 +221,10 @@ static fs::path looseFile(const fs::path& dir, const std::string& name) {
 }
 
 void loadTextures(Asset& asset,const Dependencies& deps,const AssetLinks& links) {
+    const bool project=!asset.projectVersion.empty();
     auto atlas=!links.atlas.empty()?parseAtlas(links.atlas):
-        links.images.empty() && asset.projectVersion.empty()?chooseAtlas(asset.path,deps):Atlas{};
-    asset.atlas=atlas.path;
+        links.images.empty() && !project?chooseAtlas(asset.path,deps):Atlas{};
     const auto dir = asset.path.parent_path();
-    asset.regions = std::move(atlas.regions);
     std::vector<std::pair<fs::path,std::optional<bool>>> jobs;
     // Packed sheets and loose sequences can both span gigabytes of pixels.
     // Keep compressed snapshots once the base level reaches 256 MiB.
@@ -227,7 +233,9 @@ void loadTextures(Asset& asset,const Dependencies& deps,const AssetLinks& links)
         if (stream) enableWarmup(asset);
         return decodeBatch(jobs,stream);
     };
-    if (!atlas.pages.empty()) {
+    auto loadPacked=[&] {
+        asset.atlas=atlas.path;
+        asset.regions=std::move(atlas.regions);
         std::vector<size_t> slots;
         const auto atlasDir=atlas.path.parent_path();
         asset.textures.resize(atlas.pages.size());
@@ -257,9 +265,15 @@ void loadTextures(Asset& asset,const Dependencies& deps,const AssetLinks& links)
             tex.sampling=page.sampling;
             asset.textures[i]=std::move(tex);
         }
-        return;
+    };
+    if (!atlas.pages.empty()) return loadPacked();
+    const auto folder=fs::u8path(deps.folder);
+    auto images = project?(dir/folder).lexically_normal():relativeImage(dir,deps.folder);
+    // A moved project can retain an absolute path to its old image folder.
+    if (project && folder.is_absolute() && !fs::is_directory(images)) {
+        auto leaf=images.has_filename()?images.filename():images.parent_path().filename();
+        if (!leaf.empty()) images=dir/leaf;
     }
-    auto images = asset.projectVersion.empty()?relativeImage(dir,deps.folder):(dir/fs::u8path(deps.folder)).lexically_normal();
     if (images.empty() || !fs::is_directory(images) || deps.folder.empty()) images = dir / "images";
     auto names = deps.images;
     if (asset.header.binary) for (auto& [name,path]:links.images) names.insert(name);
@@ -279,6 +293,15 @@ void loadTextures(Asset& asset,const Dependencies& deps,const AssetLinks& links)
         if (path.empty() || !fs::is_regular_file(path)) { asset.missing.push_back(name); continue; }
         jobs.emplace_back(std::move(path),false);
         keys.push_back(name);
+    }
+    // Only a unique, complete atlas can replace an entirely absent set of
+    // loose images. Never override an AE binding or mix two texture sources.
+    if (project && jobs.empty() && !names.empty() && links.atlas.empty() && links.images.empty()) {
+        atlas=chooseAtlas(asset.path,deps,true);
+        if (!atlas.pages.empty()) {
+            asset.missing.clear();
+            return loadPacked();
+        }
     }
     auto decoded=decodeImages(deps.sequencePixels);
     asset.textures.reserve(decoded.size());

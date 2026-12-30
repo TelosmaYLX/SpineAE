@@ -166,6 +166,41 @@ with subprocess.Popen([sys.argv[1], "--batch", "--verify"], stdin=subprocess.PIP
             resized = json.loads(subprocess.check_output([sys.argv[1], "--compare", target, ref]))
             assert all(row["mae"] == 0 for row in resized["samples"]), resized
 
+            # A copied project may still refer to a missing absolute image
+            # directory. Prefer its local copy over an adjacent packed export.
+            original = b"./images\xaf"
+            assert rig.count(original) == 1
+            moved = target.parent / "artwork"
+            images.rename(moved)
+            target.write_bytes(compress(rig.replace(original, b"Z:/missing-spineae-fixture/artwork\xaf")))
+            atlas = target.with_name("export.atlas.txt")
+            atlas.write_text("sheet.png\nsize:32,32\ntile\nbounds:0,0,32,32\n", encoding="utf8")
+            shutil.copyfile(moved / "tile.png", target.with_name("sheet.png"))
+            assert inspect(process, target) == expected[0]
+
+            # An atlas is usable only when no loose images are present and
+            # all required regions and pages are available.
+            target.write_bytes(compress(rig))
+            assert inspect(process, target) == dict(expected[0], atlas=atlas.name)
+            duplicate = target.with_name("second.atlas")
+            shutil.copyfile(atlas, duplicate)
+            row = json.loads(subprocess.check_output([sys.argv[1], target]))
+            assert not row["atlas"] and row["missing"] == ["tile"], row
+            duplicate.unlink()
+            target.write_bytes(compress(modern))
+            row = json.loads(subprocess.check_output([sys.argv[1], target]))
+            assert not row["atlas"] and set(row["missing"]) == {"tile", "ball"}, row
+            with atlas.open("a", encoding="utf8") as stream:
+                stream.write("ball\nbounds:0,0,32,32\n")
+            images.mkdir()
+            shutil.copyfile(moved / "ball.png", images / "ball.png")
+            row = json.loads(subprocess.check_output([sys.argv[1], target]))
+            assert not row["atlas"] and row["pages"] == 1 and row["missing"] == ["tile"], row
+            target.write_bytes(compress(rig))
+            target.with_name("sheet.png").unlink()
+            row = json.loads(subprocess.check_output([sys.argv[1], target]))
+            assert not row["atlas"] and row["missing"] == ["tile"], row
+
             # Keep a valid file header while breaking the compressed stream or
             # truncating the graph itself. The next valid read must still work.
             data = projects[-1].read_bytes()

@@ -37,7 +37,9 @@
 
 ## Supported Spine Versions
 
-**Experimental project import** reads saved `.spine` files directly. No installed editor or prior export is required. AE links to the original project and loose images. For a multi-skeleton project, choose one skeleton or select **Import all** to create a layer for each. Layers follow skeleton names across changes in project order. After a save, SpineAE checks the file when AE next requests the asset. Click **Reload** to update a cached frame immediately.
+**Experimental project import** reads saved `.spine` files directly. No installed editor or prior export is required. AE links to the original project and prefers loose images. If an absolute image folder path no longer exists, the plugin looks for a folder of the same name beside the project. If it finds no loose images, it uses an atlas only when exactly one matches all required regions and its texture pages are available.
+
+For a multi-skeleton project, choose one skeleton or select **Import all** to create a layer for each. Layers follow skeleton names across changes in project order. After a save, SpineAE checks the file when AE next requests the asset. Click **Reload** to update a cached frame immediately.
 
 Tests compare single and multi-skeleton projects on each release line from 3.3 through 4.3 with official exports. The 3.5 samples cover events only. Coverage is incomplete across patch releases, and 5.0 testing covers only exported data. The table below covers exported data only.
 
