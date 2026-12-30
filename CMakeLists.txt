@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.23)
-project(SpineAE VERSION 0.12.12 LANGUAGES C CXX)
+project(SpineAE VERSION 0.12.13 LANGUAGES C CXX)
 # MSVC zh-CN /showIncludes can be decoded as CP936 by CMake in a UTF-8 console.
 if(CMAKE_CL_SHOWINCLUDES_PREFIX MATCHES "^娉ㄦ")
     set(CMAKE_CL_SHOWINCLUDES_PREFIX "注意: 包含文件:  ")
