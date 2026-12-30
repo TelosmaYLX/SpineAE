@@ -447,6 +447,7 @@ struct Run {
         trace("Rebaked under animated parent and detached");
     }
     std::chrono::steady_clock::time_point dropStart,openStart;
+    bool resumePreview=false;
     void playbackTest(project::Session& h) {
         using namespace project;
         using Clock=std::chrono::steady_clock;
@@ -457,6 +458,10 @@ struct Run {
         if (!file || !*file) throw std::runtime_error("Set SAE_QA_ASSET to a skeleton");
         auto ms=[](auto since){return std::chrono::duration<double,std::milli>(Clock::now()-since).count();};
         if (state==152) {
+            // A viewer preview between the drops can race the synchronous checkout
+            // or cache the frame before the two layers have been positioned.
+            if (second && *second)
+                resumePreview=script("if(app.disableRendering)return 'off';app.disableRendering=true;return 'paused';")=="paused";
             script("var c=app.project.activeItem;c.layer(1).remove();c.width=1920;c.height=1080;c.duration=12;"
                    "c.frameRate="+std::to_string(fps)+";"
                    "if($.getenv('SAE_QA_4K')=='1'){c.width=3840;c.height=2160;}"
@@ -1766,6 +1771,10 @@ struct Run {
                 ++state;return;
             }
             trace("PASS");state=99;return;
+        }
+        if (resumePreview && (state==154 || state==99)) {
+            resumePreview=false;
+            script("app.disableRendering=false;");
         }
         if (state>=200) return constraints(h);
         if (state>=159) return controllers(h);
