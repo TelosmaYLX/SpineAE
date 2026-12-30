@@ -120,6 +120,25 @@ with subprocess.Popen([sys.argv[1], "--batch", "--verify"], stdin=subprocess.PIP
                 target.write_bytes(compress(curve.replace(empty, settings)))
                 assert inspect(process, target) == expected[4]
 
+            # Schema 0 has no editor tag. One bone, one slot and one region
+            # with a variable-length editor ID and a one-second rotation.
+            early = bytes.fromhex(
+                "00 01 05 00 0f 01 01 0b 01 08 00 02 01 01 72 69 e7 03 01 69 6d 61 67 65 f3 "
+                "04 0f 01 01 0c 01 04 00 04 01 01 72 6f 6f f4 03 00 7f 82 01 "
+                "05 0f 01 01 0d 01 04 00 04 01 01 62 6f 64 f9 02 08 7f 06 "
+                "06 0f 01 01 0e 01 0f 00 0b 01 01 74 69 6c e5 "
+                "02 40 00 00 00 03 40 40 00 00 04 3f 80 00 00 05 3f 80 00 00 06 41 70 00 00 "
+                "07 00 00 00 00 08 00 09 42 00 00 00 0a 42 00 00 00 0b 00 0c 01 0d 00 7f 08 "
+                "07 0f 01 01 12 01 03 00 04 01 01 73 70 69 ee 02 0f 01 01 13 01 04 00 11 "
+                "01 08 02 0f 01 01 14 01 03 00 14 01 01 1a 02 0f 01 01 "
+                "16 01 05 00 14 01 16 02 41 f0 00 00 03 41 20 00 00 08 01 01 "
+                "03 0f 01 00 7f 02 01 00 02 41 f0 00 00 03 0a 04 00"
+            )
+            target.write_bytes(compress(early))
+            row = inspect(process, target)
+            assert row["projectVersion"] == "legacy" and row["actions"] == [["spin", 1.0]], row
+            assert row["bones"] == row["slots"] == row["draws"] == 1, row
+
             # Slot 13 holds a signed preview frame. Frame 104 spans two bytes.
             # The following visibility flag still belongs to this slot.
             modern = zlib.decompress(projects[-1].read_bytes(), -15)

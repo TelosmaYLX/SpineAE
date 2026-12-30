@@ -175,7 +175,7 @@ bool animationField(Reader& r, Node& n, int tag) {
     case 19: // timeline group
         if (tag == 0) obj(18);
         else if (tag == 1) obj(12);
-        else if (tag == 2 || tag == 6) obj();
+        else if (tag == 2 || tag == 6 || (r.schema == 0 && tag == 3)) obj();
         else if (tag == 4) byte();
         else if (tag == 7) obj(Property);
         else return false;

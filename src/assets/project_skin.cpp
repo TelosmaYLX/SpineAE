@@ -43,6 +43,14 @@ bool skinField(Reader& r,Node& n,int tag) {
     case 123: // Image sequence
         return tag>=1 && tag<=4 && integer();
     case 43: // Region
+        if(r.schema==0) {
+            // The original region layout predates the base attachment fields.
+            if(tag>=2 && tag<=6) tag+=4;
+            else if(tag==9 || tag==10) tag+=2;
+            else if(tag==12) tag=3;
+            else if(tag==7) { r.f32();return true; }
+            else if(tag==8 || tag==11) { r.u8();return true; }
+        }
         if(tag>=6 && tag<=12) return number();
         if(tag==13) return text();
         if(tag==14 || tag==15) return object();

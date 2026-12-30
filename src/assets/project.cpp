@@ -19,6 +19,9 @@ std::string projectVersion(const fs::path& path,const std::vector<uint8_t>& byte
     int result=inflate(&z,Z_NO_FLUSH);
     inflateEnd(&z);
     if (result<0 || z.total_out<10) return {};
+    // Before editor tags, the first project field was the list of skeletons.
+    if (head[0]==0 && head[1]==1 && head[3]==0 && head[4]==15 && head[5]==1 &&
+        head[6]>0 && head[7]==11) return "legacy";
     // 3.4 and 3.5 store the editor tag inside the project, not at the front.
     if (head[0]<=5 && head[1]==1 && (head[2]==8 || head[2]==15 || head[2]==17) &&
         (head[3]==4 || (head[3]==0 && head[4]==15))) return "legacy";
@@ -163,6 +166,7 @@ Node* Reader::read(int type) {
         if(!type) return nullptr;
         if(type<0 || type>=Enum) fail();
     }
+    if(schema==0 && type==14) type=43; // Original region attachment class.
     int index=var();
     if(!index) return nullptr;
     // 0 is null, 1 starts a new record and larger indices refer back.
@@ -257,6 +261,7 @@ void Reader::parse(Node& n,int tag) {
     auto number=[&] { n.fields[tag]=f32(); };
     auto flag=[&] { n.fields[tag]=bool(u8()); };
     auto string=[&] { n.fields[tag]=str(); };
+    if(schema==0 && tag==127) {var();return;} // Editor object ID.
     if(tag==126) return flag();
     switch(n.type) {
     case Project:
@@ -272,6 +277,7 @@ void Reader::parse(Node& n,int tag) {
         }
         break;
     case 11: // Skeleton
+        if(schema==0 && tag==5) tag=13; // Slots in draw order.
         switch(tag) {
         case 0: return object(Project);
         case 1: case 3: case 34: return string();
