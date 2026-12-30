@@ -309,6 +309,7 @@ void Reader::parse(Node& n,int tag) {
         break;
     case 90: // Binary export stores the extension and path modes as strings.
         if(tag==0 || tag==4 || tag==5 || tag==127) return string();
+        if(tag==3) return object(); // Texture packing settings, as in JSON export.
         var();return;
     case 60: case 61: case 62: case 66: case 91:
         if(n.type==60?(tag==1 || tag==2):n.type==61?tag==0:
@@ -321,6 +322,8 @@ void Reader::parse(Node& n,int tag) {
         if(tag==30 || tag==32) {var();return;}
         [[fallthrough]];
     case 92: case 94:
+        // PNG uses a flag and a variable-length integer in place of two floats.
+        if(n.type==94 && (tag==28 || tag==30)) {var();return;}
         switch(tag) {
         case 0: case 2: case 4: case 127: return string();
         case 17: case 41: return object();

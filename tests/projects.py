@@ -107,6 +107,19 @@ with subprocess.Popen([sys.argv[1], "--batch", "--verify"], stdin=subprocess.PIP
             target.write_bytes(compress(preset))
             assert inspect(process, target) == expected[0]
 
+            # 4.2 can save a PNG preset or a binary preset with nested texture
+            # packing settings immediately before the project's frame rate.
+            curve = zlib.decompress(projects[4].read_bytes(), -15)
+            empty = bytes.fromhex("24 26 01 00") + fps
+            assert curve.count(empty) == 1
+            for entry in (
+                "03 01 70 6e e7 5e 01 04 1c 01 20 3f 00 00 00 1e c8 01 21 80 04",
+                "03 01 62 69 6e 61 72 f9 5a 01 02 03 64 01 02 0f 3f 66 66 66 0e 01 70 6e e7 06 01",
+            ):
+                settings = bytes.fromhex("24 26 01 01 " + entry) + fps
+                target.write_bytes(compress(curve.replace(empty, settings)))
+                assert inspect(process, target) == expected[4]
+
             # Slot 13 holds a signed preview frame. Frame 104 spans two bytes.
             # The following visibility flag still belongs to this slot.
             modern = zlib.decompress(projects[-1].read_bytes(), -15)
