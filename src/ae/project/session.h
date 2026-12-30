@@ -120,6 +120,7 @@ public:
     void enableDrivers(Playback&,const Binding&,const Rig&);
     void number(Param,double,bool key=false);
     Binding read();
+    void migrateWarmup(std::optional<Undo>&);
     void write(const Binding&);
     void updateView(Instance& master,const Binding&);
 };

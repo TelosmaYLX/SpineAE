@@ -121,6 +121,10 @@ int wmain(int argc,wchar_t** argv) {
                     CHECK(!(params[p]->flags&PF_ParamFlag_CANNOT_TIME_VARY));
                 }
                 CHECK(params[Warmup]->flags&PF_ParamFlag_CANNOT_TIME_VARY);
+                CHECK(params[Warmup]->param_type==PF_Param_FLOAT_SLIDER);
+                CHECK(params[Warmup]->u.fs_d.precision==PF_Precision_INTEGER);
+                CHECK(params[Warmup]->u.fs_d.slider_max==maxWarmupCycles);
+                CHECK(params[Loop]->flags&PF_ParamFlag_SUPERVISE);
                 params[X]->u.fs_d.value=25;
                 params[Y]->u.fs_d.value=-40;
                 params[Scale]->u.fs_d.value=50;
@@ -161,11 +165,13 @@ int wmain(int argc,wchar_t** argv) {
                 checkPhysics(true,true);
                 checkPhysics(false,false);
                 checkPhysics(true,false);
-                binding.warmupCycles=3;
-                data=binding.encode();
-                bytes.assign(data.c_str(),data.c_str()+data.size()+1);
+                params[Warmup]->u.fs_d.value=5;
+                params[Loop]->u.bd.value=false;
                 CHECK(mainFn(PF_Cmd_UPDATE_PARAMS_UI,&in,&out,params.data(),nullptr,nullptr)==PF_Err_NONE);
                 CHECK(disabled(Warmup) && !disabled(Wind) && !disabled(Gravity));
+                params[Loop]->u.bd.value=true;
+                checkPhysics(true,false);
+                CHECK(!disabled(Warmup) && params[Warmup]->u.fs_d.value==5);
             }
             int angles=0,hiddenAngles=0;
             for (auto& def:defs) {

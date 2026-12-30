@@ -147,6 +147,7 @@ A_Err idle(AEGP_GlobalRefcon ref,AEGP_IdleRefcon ctx,A_long* sleep) {
         auto panel=app.view?app.view->window():nullptr;
         auto host=app.main && IsWindow(app.main)?app.main:mainWindow(app.basic);
         if (modalDialogOpen(host,panel)) return A_Err_NONE;
+        if (takeWarmupMigration()) project::migrateWarmups(project::Session(app.basic,app.id));
         if (!app.queue.empty()) {
             Commands cmds(app.basic,kAEGPCommandSuite,kAEGPCommandSuiteVersion1);
             auto cmd=app.queue.front().command;

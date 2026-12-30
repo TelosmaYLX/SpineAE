@@ -1,13 +1,15 @@
 #include "model/binding.h"
 #include <nlohmann/json.hpp>
 #include <algorithm>
+#include <cmath>
 #include <stdexcept>
 #include <set>
 
 namespace sae::ae {
 using Json=nlohmann::json;
 namespace {
-constexpr int bindingSchema=5;
+constexpr int bindingSchema=6;
+constexpr int secondsSchema=5;
 
 // AEGP and effect checkouts can round the same layer time to different ticks.
 template<class Map> auto findTransition(Map& values,double at) {
@@ -119,10 +121,15 @@ int partIndex(const Parts& parts,const std::string& slot) {
     return -1;
 }
 
+int Binding::warmupCount(double streamValue) const {
+    if (legacyWarmupCycles) return *legacyWarmupCycles ? *legacyWarmupCycles : (streamValue!=0?2:0);
+    return int(std::round(std::clamp(streamValue,0.,double(maxWarmupCycles))));
+}
+
 std::string Binding::encode() const {
     if (file.empty()) return "{}";
     Bounds ref=reference.valid()?reference:Bounds{0,0,0,0};
-    Json data={{"schema",bindingSchema},{"file",file.u8string()},{"media",media},
+    Json data={{"schema",legacyWarmupCycles?secondsSchema:bindingSchema},{"file",file.u8string()},{"media",media},
         {"actions",actions},{"durations",durations},{"skins",skins},{"revision",generation},
         {"bounds",{ref.left,ref.top,ref.right,ref.bottom}},
         {"parts",Json::array()},{"owner",owner},{"output",output},{"links",Json::array()}};
@@ -131,7 +138,7 @@ std::string Binding::encode() const {
     if (!owner && !parts.empty() && splitMaster) data["splitMaster"]=splitMaster;
     if (markerRevision) data["markers"]=markerRevision;
     if (!continuousPhysics) data["continuousPhysics"]=false;
-    if (warmupCycles) data["warmupCycles"]=warmupCycles;
+    if (legacyWarmupCycles && *legacyWarmupCycles) data["warmupCycles"]=*legacyWarmupCycles;
     if (!skinSets.empty()) data["skinSets"]=skinSets;
     if (!soloSlots.empty()) data["soloSlots"]=soloSlots;
     if (!hiddenSlots.empty()) data["hiddenSlots"]=hiddenSlots;
@@ -177,7 +184,9 @@ Binding Binding::decode(std::string_view data) {
     Binding b;
     if (data.empty() || data=="{}") return b;
     auto j=Json::parse(data.begin(),data.end());
-    if (j.value("schema",0)!=bindingSchema) throw std::runtime_error(tr("工程数据版本不兼容","Incompatible project data"));
+    auto schema=j.value("schema",0);
+    if (schema==secondsSchema) b.legacyWarmupCycles=std::clamp(j.value("warmupCycles",0),0,maxWarmupCycles);
+    else if (schema!=bindingSchema) throw std::runtime_error(tr("工程数据版本不兼容","Incompatible project data"));
     b.media=j.value("media",std::string{});
     b.skeleton=j.value("skeleton",std::string{});
     b.file=fs::u8path(j.at("file").get<std::string>());
@@ -197,7 +206,6 @@ Binding Binding::decode(std::string_view data) {
     if (b.output>b.parts.size()) throw std::runtime_error(tr("分层索引无效","Invalid split index"));
     validateParts(b.parts);
     b.continuousPhysics=j.value("continuousPhysics",true);
-    b.warmupCycles=std::clamp(j.value("warmupCycles",0),0,maxWarmupCycles);
     if (j.contains("skinSets")) j.at("skinSets").get_to(b.skinSets);
     if (j.contains("soloSlots")) j.at("soloSlots").get_to(b.soloSlots);
     if (j.contains("hiddenSlots")) j.at("hiddenSlots").get_to(b.hiddenSlots);

@@ -5,7 +5,7 @@
 
 namespace sae::ae::effect {
 static const char* caption(Caption text) { return pfText(text.zh,text.en); }
-static bool physicsSwitch(Param p) { return p==Physics || p==MotionEnabled; }
+static bool physicsSwitch(Param p) { return p==Physics || p==MotionEnabled || p==Loop; }
 
 void setup(PF_InData& in,PF_OutData& out,bool view) {
     static const auto labels=[] {
@@ -68,7 +68,7 @@ void setup(PF_InData& in,PF_OutData& out,bool view) {
             bool percent=isDriverControl(spec.param) && spec.lo>=-1000;
             slider.slider_min=float(force?-20.:percent?0.:std::max(spec.lo,-500.));
             slider.slider_max=float(force?20.:percent?100.:std::min(spec.hi,500.));
-            slider.precision=PF_Precision_HUNDREDTHS;
+            slider.precision=spec.param==Warmup?PF_Precision_INTEGER:PF_Precision_HUNDREDTHS;
             break;
         }
         case Kind::angle:
@@ -123,7 +123,7 @@ void update(PF_InData& in,PF_ParamDef** params) {
     control(ResetTransform);
     bool physicsOff=!params[Physics]->u.bd.value;
     for (auto p:{MotionGroup,MotionEnabled,Wind,Gravity}) control(p,{},physicsOff);
-    control(Warmup,{},physicsOff || b.warmupCycles>0);
+    control(Warmup,{},physicsOff || !params[Loop]->u.bd.value);
     for (auto p:{MoveInfluence,TurnInfluence}) control(p,{},physicsOff || !params[MotionEnabled]->u.bd.value);
     for (auto item:guideParams) control(item.param);
     // Visibility is set on the AE streams by the binding operation. Only

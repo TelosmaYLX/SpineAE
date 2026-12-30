@@ -375,6 +375,9 @@ void schema() {
     CHECK(std::string(parameters[MotionEnabled-1].label.zh)=="启用影响");
     CHECK(timed[MotionEnabled] && linkFields[MotionEnabled].output==LinkSwitches);
     CHECK(Warmup==Gravity+1 && PhysicsEnd==Warmup+1 && !parameters[Warmup-1].animated);
+    CHECK(std::string(parameters[Warmup-1].label.zh)=="预热次数");
+    CHECK(parameters[Warmup-1].value==0 && parameters[Warmup-1].lo==0 &&
+          parameters[Warmup-1].hi==maxWarmupCycles && linkFields[Warmup].output==LinkMotion);
     for (auto p:{MoveInfluence,TurnInfluence}) {
         CHECK(timed[p] && linkFields[p].output==LinkMotion);
         CHECK(parameters[p-1].value==100 && parameters[p-1].lo==0 && parameters[p-1].hi==100);
@@ -1007,18 +1010,30 @@ void stable() {
           std::string(parameters[PositionGroup-1].label.en)=="Transform");
     Values v;
     struct Preheat : Values {
+        double stored=0;
         double value(Param p,double t) override {
-            if (p==Warmup) return .75;
+            if (p==Warmup) return stored;
             return Values::value(p,t);
         }
     } preheat;
-    CHECK_NEAR(preheat.playback(b).warmup,.75,1e-9);
-    CHECK(restored.warmupCycles==0);
-    auto cycles=b;
-    cycles.warmupCycles=3;
-    auto cycleSettings=preheat.playback(Binding::decode(cycles.encode()));
-    CHECK(cycleSettings.warmupCycles==3);
-    CHECK_NEAR(cycleSettings.warmup,.75,1e-9);
+    CHECK(!restored.legacyWarmupCycles);
+    auto legacy=b;
+    legacy.legacyWarmupCycles=0;
+    auto old=Binding::decode(legacy.encode());
+    for (double seconds:{0.,.01,.35,1.,5.,60.}) {
+        preheat.stored=seconds;
+        auto play=preheat.playback(old);
+        CHECK(play.warmup==0 && play.warmupCycles==(seconds?2:0));
+    }
+    legacy.legacyWarmupCycles=5;
+    CHECK(preheat.playback(Binding::decode(legacy.encode())).warmupCycles==5);
+    legacy.legacyWarmupCycles.reset();
+    auto migrated=Binding::decode(legacy.encode());
+    for (int n:{0,1,2,5,maxWarmupCycles}) {
+        preheat.stored=n;
+        CHECK(preheat.playback(migrated).warmupCycles==n);
+    }
+    CHECK(migrated.warmupCount(2.7)==3 && migrated.warmupCount(60)==maxWarmupCycles);
     CHECK(restored.continuousPhysics && v.playback(restored).continuousPhysics);
     auto alternate=b;
     alternate.continuousPhysics=false;

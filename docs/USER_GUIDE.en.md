@@ -191,12 +191,13 @@ Expand **Texture Replace → \<Slot Name\>** in the master layer's Effect Contro
 
 ## Physics Simulation & Warmup
 
-- Disabling **Physics Simulation** grays out **Layer Motion Influence**, **Extra Wind**, **Extra Gravity**, and **Warmup (s)** while preserving values and keyframes.
+- Disabling **Physics Simulation** grays out **Layer Motion Influence**, **Extra Wind**, **Extra Gravity**, and **Warm-up Cycles** while preserving values and keyframes.
 - **Continuous Physics**: Enabled by default in the console gear menu (**Continuous Physics (Layer)**). Hard cuts switch poses immediately while preserving physics displacement and velocity from the previous frame (using setup-pose mix weights; in-animation reset keys still apply). Uncheck it to respect per-animation mix keyframes and entry resets.
 - **Layer Motion Influence**: Expand **Physics → Layer Motion Influence** and enable **Enable Influence** (keyframeable) to drive hair and cloth inertia from AE layer/parent position, rotation, and expressions (evaluated at 60 steps/sec via official Spine physics). **Position Influence** and **Rotation Influence** are independently keyframeable (`0%–100%`). Rebake nulls after editing parent motion or expressions.
-- **Extra Wind / Gravity & Warmup**: On Spine 4.2+, keyframe **Extra Wind** and **Extra Gravity** to add directly onto authored constraint values. **Warmup (s)** (`0–60s`) pre-rolls physics at 60 steps/sec from the `t=0` pose regardless of comp frame rate.
-- **Warm up by cycle count**. On a layer with physics constraints, turn on **Physics Simulation** and **Loop**. Open the console gear menu → **Physics warm-up** and select `1–10` cycles. Try 3 cycles first and increase the count for slow-settling motion. Each cycle runs the whole arrangement, including overlays, before frame zero. Each enabled track needs a defined end time. Set the last clip's duration manually if its speed varies. Turning off looping suspends cycle warm-up.
-- AE layer motion, controllers, and extra forces stay at their time-zero values during warm-up. The seconds field is disabled and retains its value. Choose **Seconds (Effect Controls)** to use it again. Discontinuities in the animation or external controls may still produce a visible jump. When exporting one cycle, exclude the first frame of the next one.
+- **Extra Wind and Extra Gravity** can be keyframed on Spine 4.2+ to add to the authored physics forces.
+- **Warm-up Cycles** is in **Effect Controls → SpineAE → Physics**. Enable **Physics Simulation** and **Loop**, then set a whole number from 0 to 10. Zero skips warm-up. Each cycle runs the full arrangement, including overlays, before frame zero. Each enabled track needs a defined end time. Set the last clip's duration manually if its speed varies.
+- Layer motion, controllers, and extra forces stay at their time-zero values during warm-up. Try 3 cycles first and increase the count for slow-settling motion. Discontinuities in the animation or external controls can still produce a visible jump. When exporting one cycle, exclude the first frame of the next one.
+- Opening an older project converts zero seconds to 0 cycles and any nonzero warm-up time to 2 cycles. A cycle count previously selected in the console is preserved. Save the project to keep the converted value.
 
 ---
 

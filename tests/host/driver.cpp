@@ -3322,15 +3322,15 @@ struct Run {
             arrange(*fx,{Command::moveSwitch,layerId,{},{},{"move"},.4,.2,1});
             if (fx->times(T1Id)!=std::vector<double>{.4}) throw std::runtime_error("Move overlay start");
             trace("two overlay tracks and independent transitions ok");
-            { Undo undo(h,"QA");fx->number(Warmup,.35);fx->number(T1Rate,200); }
-            if (std::abs(fx->playback(fx->read()).warmup-.35)>1e-6) throw std::runtime_error("Warmup time");
+            { Undo undo(h,"QA");fx->number(Warmup,3);fx->number(T1Rate,200); }
+            if (fx->playback(fx->read()).warmupCycles!=3) throw std::runtime_error("Warm-up cycles");
             arrange(*fx,{Command::append,layerId,{},{},{"idle","move"},0,0,1});
             ++state;
         } else if (state==75) {
             auto fx=Instance::find(h,Comp(h).find(layerId));
             if (fx->times(T1Id).size()!=3 || fx->value(T1Id,1.5)!=fx->read().id("move"))
                 throw std::runtime_error("Batch append");
-            trace("warmup time and batch append ok");
+            trace("warm-up cycles and batch append ok");
             arrange(*fx,{Command::moveSwitch,layerId,{},{},{"move"},.9,1.4,1,-1,2});
             if (fx->times(T1Id)!=std::vector<double>{.4,.9,1.9}) throw std::runtime_error("Two cycles");
             trace("two cycles at double speed ok");
@@ -3467,7 +3467,7 @@ struct Run {
             initialAction(*spring,"through");
             Undo undo(h,"QA spring");
             spring->number(Align,1);
-            spring->number(Warmup,.1);
+            spring->number(Warmup,2);
             state=98;
         } else if (state==98) {
             auto fx=Instance::find(h,Comp(h).find(layerId));

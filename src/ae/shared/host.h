@@ -43,6 +43,7 @@ using Handles=Suite<PF_HandleSuite1>;
 PF_Handle makeHandle(const Handles&,std::string_view);
 std::string readHandle(const Handles&,PF_Handle);
 PF_Err arbitrary(SPBasicSuite*,PF_ArbParamsExtra&);
+bool takeWarmupMigration();
 std::string takeScriptText(SPBasicSuite*,AEGP_MemHandle);
 std::wstring takeText(SPBasicSuite*,AEGP_MemHandle);
 fs::path chooseFile(HWND parent,const wchar_t* folderTitle=nullptr);

@@ -5,6 +5,7 @@
 #include "sae/render.h"
 #include <string_view>
 #include <map>
+#include <optional>
 
 namespace sae::ae {
 inline constexpr char matchName[]="SpineAE";
@@ -121,7 +122,9 @@ struct Binding {
     int owner=0;      // parent layer for a slice
     size_t output=0;  // 0 = master, 1..parts.size() = child
     bool continuousPhysics=true;
-    int warmupCycles=0;
+    // Schema 5 stored seconds on the stream, optionally overridden by a cycle count.
+    std::optional<int> legacyWarmupCycles;
+    int warmupCount(double streamValue) const;
     bool hasDrivers() const {
         return !ikDrivers.empty() || !boneDrivers.empty() || !sliderDrivers.empty() ||
                !pathDrivers.empty() || !transformDrivers.empty();

@@ -68,7 +68,7 @@ const Spec parameters[Count-1]={
     {MotionEnd,K::end,""},
     {Wind,K::number,{"附加风力","Extra Wind"},0,-100,100},
     {Gravity,K::number,{"附加重力","Extra Gravity"},0,-100,100},
-    {Warmup,K::number,{"预热时间 (秒)","Warm-up Time (s)"},0,0,60,false},
+    {Warmup,K::number,{"预热次数","Warm-up Cycles"},0,0,maxWarmupCycles,false},
     {PhysicsEnd,K::end,""},
     {ControlGroup,K::group,{"骨骼与约束","Bones and Constraints"}},
 #define TWELVE(F) F(1), F(2), F(3), F(4), F(5), F(6), F(7), F(8), F(9), F(10), F(11), F(12)

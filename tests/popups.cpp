@@ -292,22 +292,6 @@ void context() {
         SetWindowTextW(search,L"");
         menuAfter("settings");
         SendDlgItemMessageW(root,Settings,BM_CLICK,0,0);
-        auto warmup=[&](int key,int expected) {
-            schedule([key](HWND w){
-                SendMessageW(w,WM_CHAR,tr(L"物",L"P")[0],0);
-                SendMessageW(w,WM_KEYDOWN,VK_RETURN,0);
-                schedule([key](HWND modes){
-                    SendMessageW(modes,WM_KEYDOWN,key,0);
-                    SendMessageW(modes,WM_KEYDOWN,VK_RETURN,0);
-                });
-            });
-            SendDlgItemMessageW(root,Settings,BM_CLICK,0,0);
-            CHECK(last.command==Command::warmupCycles && last.passes==expected && last.layer==state.layer);
-            state.binding.warmupCycles=expected;
-            view.update(state);
-        };
-        warmup(VK_END,maxWarmupCycles);
-        warmup(VK_HOME,0);
         SendDlgItemMessageW(root,Order,BM_CLICK,0,0);
         auto list=GetDlgItem(root,List);
         SendMessageW(list,LB_SETCURSEL,0,0);

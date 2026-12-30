@@ -9,7 +9,7 @@ enum class Command {
     importFile, reload, replace, relink, clear, report, events, clearMarkers, split, guide, syncGuides, syncMasks, create, refresh, bakeShapes, bakeMasks, insert,
     skins, skinKey, clearSkinKeys, slotVisibility, soloSlot, slotVisKey, clearSlotVisKeys,
     bindConstraints, unbindConstraints, selectControl, revealDriver, bindBone, unbindBone, selectBoneControl, selectMaster, show,
-    checkFiles, relinkFiles, collectFiles, continuousPhysics, warmupCycles, append, seek, preview, drop, moveSwitch, removeSwitch, addTrack, closeTrack, enableTrack,
+    checkFiles, relinkFiles, collectFiles, continuousPhysics, append, seek, preview, drop, moveSwitch, removeSwitch, addTrack, closeTrack, enableTrack,
     transition, trim, trimIn, replaceClip, historyUndo, historyRedo, editBone, pickGuide, selectBaked, arrangeAudio,
     syncTextures, replaceSlotTexture, restoreSlotTexture, resetSlotTextureTransform, selectTextureLayer, openTextureComp, selectSplitLayer
 };

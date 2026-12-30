@@ -4,6 +4,7 @@
 #include "model/update.h"
 
 namespace sae::ae::project {
+void migrateWarmups(const Session&);
 int manageFiles(const Session&,Command,const fs::path&,const std::function<bool(const std::wstring&,bool)>&,
                 std::optional<bool> importToAE=std::nullopt);
 std::wstring assetTitle(const Binding&);
@@ -23,7 +24,6 @@ bool unusedOverlay(Instance&,size_t track);
 Arrangement arrangement(Instance&,const Comp&,std::vector<Switch> clips);
 void arrange(Instance&,const Request&);
 void toggleContinuousPhysics(Instance&);
-void setWarmupCycles(Instance&,int count);
 void setEmptyTrack(Instance&,size_t track,bool open);
 void toggleTrack(Instance&,size_t track);
 void setSkins(Instance&,const std::vector<std::string>& names,bool key=false);

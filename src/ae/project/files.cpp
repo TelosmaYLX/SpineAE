@@ -13,17 +13,11 @@ void checkUnlocked(const Session& h,Instance& fx,const Binding& b) {
         if (auto child=comp.find(part.layer); child && (h.flags(child)&AEGP_LayerFlag_LOCKED))
             throw std::runtime_error(tr("请先解锁要更新的 Spine 图层","Unlock Spine layers first"));
 }
-}
-int manageFiles(const Session& h,Command command,const fs::path& folder,
-                const std::function<bool(const std::wstring&,bool)>& review,
-                std::optional<bool> importToAE) {
+template<class Visit> void visitInstances(const Session& h,Visit visit) {
     Suite<AEGP_ProjSuite6> api(h.basic,kAEGPProjSuite,kAEGPProjSuiteVersion6);
     AEGP_ProjectH project=nullptr;
     SAE_CHECK(api->AEGP_GetProjectByIndex(0,&project));
-    refreshMedia(h.basic,h.id,MediaScan::force);
-    FilePlan plan;
-    std::map<FileKey,std::vector<std::unique_ptr<Instance>>> layers;
-    std::map<FileKey,std::vector<std::pair<std::unique_ptr<Instance>,Binding>>> refLayers;
+    if (!project) return;
     AEGP_ItemH item=nullptr;
     SAE_CHECK(h.items->AEGP_GetFirstProjItem(project,&item));
     while (item) {
@@ -37,24 +31,39 @@ int manageFiles(const Session& h,Command command,const fs::path& folder,
             for (A_long i=0;i<count;++i) {
                 AEGP_LayerH layer=nullptr;
                 SAE_CHECK(h.layers->AEGP_GetCompLayerByIndex(comp,i,&layer));
-                if (auto fx=Instance::find(h,layer)) {
-                    auto b=fx->read();
-                    if (b.owner || b.file.empty()) continue;
-                    auto media=b.media.empty()?Media{}:projectMedia(b.media).value_or(Media{});
-                    if (!b.refRegion.empty()) {
-                        FileKey key{media.file.empty()?b.file:media.file,b.skeleton};
-                        refLayers[key].emplace_back(std::move(fx),std::move(b));
-                        continue;
-                    }
-                    auto file=plan.add(b,media.file,std::move(media.links));
-                    if (!file.path.empty()) layers[file].push_back(std::move(fx));
-                }
+                if (auto fx=Instance::find(h,layer)) visit(std::move(fx));
             }
         }
         AEGP_ItemH next=nullptr;
         SAE_CHECK(h.items->AEGP_GetNextProjItem(project,item,&next));
         item=next;
     }
+}
+}
+
+void migrateWarmups(const Session& h) {
+    std::optional<Undo> undo;
+    visitInstances(h,[&](auto fx){fx->migrateWarmup(undo);});
+}
+int manageFiles(const Session& h,Command command,const fs::path& folder,
+                const std::function<bool(const std::wstring&,bool)>& review,
+                std::optional<bool> importToAE) {
+    refreshMedia(h.basic,h.id,MediaScan::force);
+    FilePlan plan;
+    std::map<FileKey,std::vector<std::unique_ptr<Instance>>> layers;
+    std::map<FileKey,std::vector<std::pair<std::unique_ptr<Instance>,Binding>>> refLayers;
+    visitInstances(h,[&](auto fx) {
+        auto b=fx->read();
+        if (b.owner || b.file.empty()) return;
+        auto media=b.media.empty()?Media{}:projectMedia(b.media).value_or(Media{});
+        if (!b.refRegion.empty()) {
+            FileKey key{media.file.empty()?b.file:media.file,b.skeleton};
+            refLayers[key].emplace_back(std::move(fx),std::move(b));
+            return;
+        }
+        auto file=plan.add(b,media.file,std::move(media.links));
+        if (!file.path.empty()) layers[file].push_back(std::move(fx));
+    });
     if (plan.groups.empty()) {review(tr(L"工程中没有 Spine 素材",L"No Spine assets in this project"),false);return 0;}
     bool relink=command==Command::relinkFiles;
     bool collect=command==Command::collectFiles;

@@ -403,11 +403,27 @@ void Instance::number(Param p,double n,bool key) {
     else s.set(scalar(n));
 }
 namespace {
-Binding readRaw(Instance& fx) {
+Binding storedBinding(Instance& fx) {
     auto& host=fx.host;
     Value value(host,fx.stream(Data),ticks(fx.current()));
     Handles handles(host.basic,kPFHandleSuite,kPFHandleSuiteVersion1);
-    auto b=Binding::decode(readHandle(handles,reinterpret_cast<PF_Handle>(value.data.val.arbH)));
+    return Binding::decode(readHandle(handles,reinterpret_cast<PF_Handle>(value.data.val.arbH)));
+}
+void storeBinding(Instance& fx,const Binding& b) {
+    auto& host=fx.host;
+    Handles handles(host.basic,kPFHandleSuite,kPFHandleSuiteVersion1);
+    auto& s=fx.stream(Data);
+    auto handle=makeHandle(handles,b.encode());
+    AEGP_StreamValue2 data{};
+    data.streamH=s.ref;
+    data.val.arbH=reinterpret_cast<AEGP_ArbBlockVal>(handle);
+    auto err=host.streams->AEGP_SetStreamValue(host.id,s.ref,&data);
+    handles->host_dispose_handle(handle);
+    check(err,tr("保存 Spine 数据","Save Spine Data"));
+}
+Binding readRaw(Instance& fx) {
+    auto& host=fx.host;
+    auto b=storedBinding(fx);
     if (!b.owner) {
         if (!b.parts.empty() && !ownsParts(b,*host.layers.operator->(),fx.layer)) {
             b.parts.clear();
@@ -421,6 +437,19 @@ Binding readRaw(Instance& fx) {
     }
     return b;
 }
+}
+void Instance::migrateWarmup(std::optional<Undo>& undo) {
+    auto b=storedBinding(*this);
+    if (!b.legacyWarmupCycles) return;
+    if (!undo) undo.emplace(host,tr("迁移 Spine 预热次数","Migrate Spine warm-up cycles"));
+    // Linked views read the master's existing LinkMotion channel.
+    if (!b.owner && !view) {
+        double old=value(Warmup,0);
+        int count=b.warmupCount(old);
+        if (old!=count) number(Warmup,count);
+    }
+    b.legacyWarmupCycles.reset();
+    storeBinding(*this,b);
 }
 Binding Instance::read() {
     auto b=readRaw(*this);
@@ -502,15 +531,7 @@ void Instance::write(const Binding& b) {
     stored.links.clear();
     stored.shapes.clear();
     stored.markerRevision=0;
-    Handles handles(host.basic,kPFHandleSuite,kPFHandleSuiteVersion1);
-    auto& s=stream(Data);
-    auto handle=makeHandle(handles,stored.encode());
-    AEGP_StreamValue2 data{};
-    data.streamH=s.ref;
-    data.val.arbH=reinterpret_cast<AEGP_ArbBlockVal>(handle);
-    auto err=host.streams->AEGP_SetStreamValue(host.id,s.ref,&data);
-    handles->host_dispose_handle(handle);
-    check(err,tr("保存 Spine 数据","Save Spine Data"));
+    storeBinding(*this,stored);
     // AE only honors PF_PUI_INVISIBLE at setup. Toggle actual stream visibility
     // in the same undo group as the binding, including the group header.
     if (view) return;

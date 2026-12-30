@@ -1,7 +1,11 @@
 #include "shared/host.h"
+#include <atomic>
 #include <cstring>
 
 namespace sae::ae {
+static std::atomic<bool> warmupMigration{false};
+bool takeWarmupMigration() { return warmupMigration.exchange(false); }
+
 PF_Handle makeHandle(const Handles& handles,std::string_view bytes) {
     auto h=handles->host_new_handle(bytes.size()+1);
     if (!h) throw std::bad_alloc();
@@ -51,7 +55,14 @@ PF_Err arbitrary(SPBasicSuite* basic,PF_ArbParamsExtra& extra) {
     case PF_Arbitrary_UNFLATTEN_FUNC: {
         auto& f=u.unflatten_func_params;
         auto p=static_cast<const char*>(f.flat_dataPV);
-        *f.arbPH=make(std::string_view(p,strnlen(p,f.buf_sizeLu)));
+        auto bytes=std::string_view(p,strnlen(p,f.buf_sizeLu));
+        *f.arbPH=make(bytes);
+        // Unflatten can run on a worker. Only the AEGP idle hook writes streams.
+        if (!warmupMigration && bytes.size()>2) {
+            try {
+                if (Binding::decode(bytes).legacyWarmupCycles) warmupMigration=true;
+            } catch (const std::exception&) {} // Keep unreadable data for the normal error display.
+        }
         break;
     }
     case PF_Arbitrary_INTERP_FUNC: {

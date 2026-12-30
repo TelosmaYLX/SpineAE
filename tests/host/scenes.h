@@ -257,7 +257,7 @@ inline void physics(project::Instance& fx) {
     project::Undo edits(fx.host,"QA 4.2");
     fx.number(Scale,38);
     fx.number(Physics,1);
-    fx.number(Warmup,.35);
+    fx.number(Warmup,2);
     fx.number(T1Id,b.id("Attack"));
     fx.number(T1Enabled,1);
     fx.number(T1Weight,30);
