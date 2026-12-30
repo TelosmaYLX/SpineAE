@@ -138,7 +138,7 @@ static void comparePlayback(double overlap,bool driven=false,bool keyed=false) {
         check(player,tick);
     }
 }
-static void compareForces(bool editControl=false) {
+static void compareForces(bool editControl=false,int warm=0) {
     constexpr auto version=Version(SAE_VERSION);
     std::string tag=std::to_string(SAE_VERSION/10)+"."+std::to_string(SAE_VERSION%10)+".0";
     auto json=springJson(version,tag);
@@ -166,7 +166,8 @@ static void compareForces(bool editControl=false) {
     auto source=std::make_shared<Source>(std::move(asset));
     Playback play;
     play.tracks[0].actions={{0,"travel",-1,{2,0}}};
-    play.wind=Curve({{0,0},{.5,8}});
+    play.warmup=double(warm)/SA_PHYSICS_HZ;
+    play.wind=Curve({{0,warm?4.:0.},{.5,8}});
     play.gravity=Curve(-3);
     // AE supplies one serial for both callbacks. Edit the controller's path
     // after caching the old pose, then compare against uninterrupted playback.
@@ -185,10 +186,12 @@ static void compareForces(bool editControl=false) {
     auto after=controlled(42,true);
     auto player=source->checkout();
     state.setAnimation(0,"travel",false);
-    for (int tick=0;tick<=60;++tick) {
-        double t=double(tick)/SA_PHYSICS_HZ;
+    // During warm-up only the solver clock advances. The animated root and
+    // keyed forces stay at their initial values until the first output frame.
+    for (int tick=-warm;tick<=60;++tick) {
+        double t=double(std::max(tick,0))/SA_PHYSICS_HZ;
         if (tick>0) state.update(1.f/SA_PHYSICS_HZ);
-        skeleton.setTime(float(t));
+        skeleton.setTime(float(double(tick+warm)/SA_PHYSICS_HZ));
         state.apply(skeleton);
         if (editControl) {
             // Direct SDK path: apply the controller after animation, before physics.
@@ -210,7 +213,8 @@ static void compareForces(bool editControl=false) {
             list[i]->setGravity(list[i]->getData().getGravity()+g);
 #endif
         }
-        skeleton.updateWorldTransform(tick==0?spine::Physics_Reset:spine::Physics_Update);
+        skeleton.updateWorldTransform(tick==-warm?spine::Physics_Reset:spine::Physics_Update);
+        if (tick<0) continue;
 #if SAE_VERSION >= 43
         auto& spring=skeleton.getBones()[1]->getAppliedPose();
 #else
@@ -219,10 +223,20 @@ static void compareForces(bool editControl=false) {
         if (editControl && tick==31) player.sample(before,30./SA_PHYSICS_HZ,SA_POSE);
         auto frame=player.sample(after,t,SA_POSE);
         if (editControl && tick==31) CHECK(frame.restored_tick==-1);
-        if (editControl && tick==32) CHECK(frame.restored_tick==31);
+        if (editControl && tick==32) CHECK(frame.restored_tick==warm+31);
         CHECK_NEAR(frame.bones[1].x,spring.getWorldX(),.002);
         CHECK_NEAR(frame.bones[1].y,spring.getWorldY(),.002);
         CHECK_NEAR(frame.bones[1].c,spring.getC(),.002);
+        if (warm && !tick) {
+            CHECK_NEAR(frame.bones[0].x,editControl?displacement(0):0,.002);
+            CHECK(std::abs(frame.bones[1].x-frame.bones[0].x)>1);
+            auto cold=play;
+            cold.warmup=0;
+            auto first=player.sample(Timeline(source->rig(),cold),0,SA_POSE);
+            CHECK_NEAR(first.bones[1].x,first.bones[0].x,.002);
+            frame=player.sample(after,0,SA_POSE);
+            CHECK_NEAR(frame.bones[1].x,spring.getWorldX(),.002);
+        }
         if (editControl) {
             CHECK_NEAR(frame.bones[0].x,60*t+displacement(t),.002);
         } else if (tick==60) {
@@ -292,6 +306,8 @@ int main() {
         comparePlayback(.2,true,true);
         compareForces();
         compareForces(true);
+        compareForces(false,21);
+        compareForces(true,SA_PHYSICS_HZ*60);
 #if SAE_VERSION == 50
         concurrentAttachments();
 #endif
