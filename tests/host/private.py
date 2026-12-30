@@ -149,6 +149,10 @@ def smoke(run_driver, out, scene):
             if frame(name).tobytes()!=before.tobytes():
                 raise RuntimeError(f"Project rendering changed after {name}")
         return
+    if scene=="control-clicks":
+        if not Path(os.getenv("SAE_QA_ASSET","")).is_file():
+            raise ValueError("Set SAE_QA_ASSET to a skeleton with two active bones")
+        return run_driver(out,scene)
     if scene=="playback":
         import statistics
         if not Path(os.getenv("SAE_QA_ASSET","")).is_file():
@@ -746,7 +750,7 @@ if __name__ == "__main__":
     p = argparse.ArgumentParser()
     p.add_argument("year", type=int, choices=range(2019, 2028))
     p.add_argument("action", choices=["copy", "clean", "smoke"])
-    p.add_argument("--scene",nargs="+",choices=["all","audio","color","constraints","controllers","native","collected","direct","multi","points","open","standalone","arrange","motion","update","layers","transform","playback","textures","placement","placement32"],default=["all"])
+    p.add_argument("--scene",nargs="+",choices=["all","audio","color","constraints","controllers","control-clicks","native","collected","direct","multi","points","open","standalone","arrange","motion","update","layers","transform","playback","textures","placement","placement32"],default=["all"])
     p.add_argument("--adobe", type=Path)
     a = p.parse_args()
     host = private(a.year, a.adobe, a.action == "clean")

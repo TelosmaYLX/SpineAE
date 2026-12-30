@@ -1,6 +1,7 @@
 // Test-only idle driver. Never packaged. The production modules contain no scripting hooks.
 #include "project/actions.h"
 #include "scenes.h"
+#include <psapi.h>
 #include <atomic>
 #include <chrono>
 #include <cstring>
@@ -1694,6 +1695,7 @@ struct Run {
     void textures(project::Session&);
     void placement(project::Session&);
     void audio(project::Session&);
+    void controlClicks(project::Session&);
     void nextScene() {
         fs::path request=_wgetenv(L"SAE_QA_NEXT");
         std::ifstream input(request);
@@ -1751,6 +1753,7 @@ struct Run {
             layerId=importAsset(h,out/"rig.json");
             ++state;return;
         }
+        if (state>=390) return controlClicks(h);
         if (state>=380) return multi(h);
         if (state>=360) return textures(h);
         if (state>=340) return directMode(h);
@@ -1880,6 +1883,7 @@ struct Run {
             if (scene=="color") { state=300;return; }
             if (scene=="constraints") { state=200;return; }
             if (scene=="controllers") { state=159;return; }
+            if (scene=="control-clicks") { state=390;return; }
             if (scene=="motion") { state=52;return; }
             if (scene=="arrange") { state=60;return; }
             ++state;
@@ -3535,6 +3539,7 @@ struct Run {
     }
 };
 #include "audio.inl"
+#include "control_clicks.inl"
 #include "placement.inl"
 #include "textures.inl"
 static void execute(Run& run) {
@@ -3569,6 +3574,7 @@ static A_Err idle(AEGP_GlobalRefcon ref,AEGP_IdleRefcon,A_long* sleep) {
     run.busy=false;
     // The playback clock spans these two idle callbacks. Don't add a fixed delay to first frame.
     if (run.state==153 || run.state==155) run.next=0;
+    else if (run.state==392 || run.state==393) run.next=GetTickCount64()+250;
     else run.next=GetTickCount64()+((run.state>=2 && run.state<=5) || (run.state>=10 && run.state!=99)?1200:120);
     *sleep=1;
     return A_Err_NONE;
