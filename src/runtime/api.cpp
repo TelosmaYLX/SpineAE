@@ -97,7 +97,8 @@ SaInfo info(const SaRuntime* runtime) {
 int32_t sample(SaRuntime* runtime,const SaSample* request,SaFrame* frame,SaError* error) {
     return protect(error,[&]{
         if (!request || !runtime || !frame || !request->resolve || !std::isfinite(request->seconds) ||
-            std::abs(request->seconds)>1e7 || !(request->warmup>=0 && request->warmup<=600))
+            std::abs(request->seconds)>1e7 || !(request->warmup>=0 && request->cycle_warmup>=0 &&
+                request->warmup+request->cycle_warmup<=SA_MAX_WARMUP_SECONDS))
             throw std::runtime_error(sae::tr("时间范围无效","Invalid time range"));
         *frame={};
         auto* instance=static_cast<Instance*>(runtime);

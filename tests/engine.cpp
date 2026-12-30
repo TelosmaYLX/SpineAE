@@ -120,7 +120,80 @@ static void physicsCut(Version version,const std::string& tag) {
     CHECK(std::abs(mixed.bones[1].x-mixed.bones[0].x)>.1);
 }
 
-static void dormantSpring(Version version,const std::string& tag) {
+static void cycleWarmup(Version version,const std::string& tag) {
+    auto asset=fixture();
+    asset.header={version,tag,false};
+    auto json=springJson(version,tag);
+    asset.bytes.assign(json.begin(),json.end());
+    asset.bytes.push_back(0);
+    auto source=std::make_shared<Source>(std::move(asset));
+    // The overlay ends last, half a solver step off the grid.
+    Playback play;
+    play.repeatSequence=true;
+    play.tracks[0].actions={{0,"travel",-1,{.4,0}},{.4,"shift",-1,{.5,0}}};
+    play.tracks[1].actions={{.5,"turn",-1,{.425,0}}};
+    auto ref=source->checkout(),player=source->checkout();
+    play.warmupCycles=1;
+    Timeline first(source->rig(),play);
+    auto start=ref.sample(first,0,SA_POSE);
+    CHECK(start.simulated_steps==57);
+    CHECK_NEAR(start.bones[0].x,0,.001);
+    CHECK(std::abs(start.bones[1].x)>1);
+    play.warmup=.35; // The inactive seconds value must not add any extra steps.
+    // Two laps advance exactly 111 ticks. A fresh pre-roll must match the
+    // same solver running continuously, including on out-of-order seeks.
+    for (int count:{3,5,1}) {
+        play.warmupCycles=count;
+        Timeline warmed(source->rig(),play);
+        double lead=count*.925;
+        CHECK_NEAR(warmed.cycleWarmup(),lead,1e-10);
+        CHECK(warmed.markerRevision(0,2)==first.markerRevision(0,2));
+        for (double time:{0.,1./60,.3,.925,.43,0.}) {
+            auto expected=ref.sample(first,(count-1)*.925+time,SA_POSE).bones[1];
+            auto actual=player.sample(warmed,time,SA_POSE).bones[1];
+            CHECK_NEAR(actual.x,expected.x,.001);
+            CHECK_NEAR(actual.y,expected.y,.001);
+            CHECK_NEAR(actual.c,expected.c,.001);
+        }
+    }
+    // The 120 Hz spring settles into a periodic orbit. Float subtraction
+    // of absolute timestamps can miss a step and visibly break this seam.
+    Playback loop;
+    loop.repeatSequence=true;
+    loop.tracks[0].actions={{0,"travel",-1,{2,0}}};
+    loop.warmupCycles=5;
+    Timeline settled(source->rig(),loop);
+    for (double t:{0.,1./60}) {
+        auto a=player.sample(settled,t,SA_POSE).bones[1];
+        auto b=player.sample(settled,t+2,SA_POSE).bones[1];
+        CHECK_NEAR(a.x,b.x,.001);
+        CHECK_NEAR(a.c,b.c,.001);
+    }
+    // Layer controls keep their own time. The two warm-up laps must not
+    // consume any AE motion or move the user's controller keys.
+    play.warmupCycles=2;
+    double last=0;
+    play.motion=[&](const Timeline&,double a,double b) {
+        CHECK_NEAR(a,last,1e-8);
+        CHECK(b>a && b<=.1+1e-8);
+        last=b;
+        return SaMotion{};
+    };
+    play.bones={{"root",Curve(1),Curve(SA_BONE_ADDITIVE),[](const Timeline&,double t,int mode) {
+        CHECK(t>=0 && t<=.1+1e-8);
+        return SaBoneControl{0,mode,float(t*10),0,0,1,1,0,0};
+    }}};
+    auto frame=player.sample(Timeline(source->rig(),play),.1,SA_POSE);
+    CHECK_NEAR(last,.1,1e-8);
+    CHECK_NEAR(frame.bones[0].x,7,.001);
+    play.repeatSequence=false;
+    CHECK(Timeline(source->rig(),play).cycleWarmup()==0);
+    play.repeatSequence=true;
+    play.physics=false;
+    CHECK(Timeline(source->rig(),play).cycleWarmup()==0);
+}
+
+static void dormantSpring(Version version,const std::string& tag,int cycles) {
     auto asset=fixture();
     asset.header={version,tag,false};
     auto json=springJson(version,tag);
@@ -131,6 +204,7 @@ static void dormantSpring(Version version,const std::string& tag) {
     auto source=std::make_shared<Source>(std::move(asset));
     Playback play;
     play.repeatSequence=true;
+    play.warmupCycles=cycles;
     play.continuousPhysics=false;
     play.tracks[0].actions={{0,"jump",-1,{.5,0}},{.5,"travel",-1,{.5,0}}};
     Timeline tl(source->rig(),play);
@@ -841,9 +915,14 @@ int wmain(int argc,wchar_t** argv) {
         physicsCut(Version::v42,"4.2.43");
         physicsCut(Version::v43,"4.3.0");
         physicsCut(Version::v50,"5.0.0");
-        dormantSpring(Version::v42,"4.2.43");
-        dormantSpring(Version::v43,"4.3.0");
-        dormantSpring(Version::v50,"5.0.0");
+        cycleWarmup(Version::v42,"4.2.43");
+        cycleWarmup(Version::v43,"4.3.0");
+        cycleWarmup(Version::v50,"5.0.0");
+        for (int cycles:{0,2}) {
+            dormantSpring(Version::v42,"4.2.43",cycles);
+            dormantSpring(Version::v43,"4.3.0",cycles);
+            dormantSpring(Version::v50,"5.0.0",cycles);
+        }
 #define SAE_LINE(id, line) atlasRotation(Version::v##id,line ".0");
 #include "sae/versions.inc"
 #undef SAE_LINE

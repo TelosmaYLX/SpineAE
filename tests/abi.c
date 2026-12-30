@@ -73,6 +73,11 @@ static int sample(const SaApi* api, const char* line) {
     request.draw = SA_GUIDES;
     SaFrame frame = {0};
     int ok = api->sample(runtime,&request,&frame,&error) && frame.bone_count==3 && frame.bones[0].active && frame.bones[0].d>0;
+    request.cycle_warmup = -1;
+    ok = ok && !api->sample(runtime,&request,&frame,&error);
+    request.cycle_warmup = SA_MAX_WARMUP_SECONDS+1;
+    ok = ok && !api->sample(runtime,&request,&frame,&error);
+    request.cycle_warmup = 0;
     request.skin_count = 1;
     request.draw = SA_DRAW;
     ok = ok && api->sample(runtime,&request,&frame,&error) && frame.draw_count==1;

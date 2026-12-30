@@ -8,8 +8,8 @@ extern "C" {
 
 /* Static adapter contract. Borrowed UTF-8 strings. Only destroy() can free a runtime.
    No exceptions, STL objects, Windows or Spine headers cross this boundary. */
-#define SAE_ABI 26u
-enum { SA_PHYSICS_HZ=60 };
+#define SAE_ABI 27u
+enum { SA_PHYSICS_HZ=60, SA_MAX_WARMUP_SECONDS=600 };
 enum SaPhysicsMode { SA_PHYSICS_OFF, SA_PHYSICS_AUTHORED, SA_PHYSICS_CONTINUOUS };
 typedef struct SaRuntime SaRuntime;
 typedef struct SaError { char text[1024]; } SaError;
@@ -87,7 +87,7 @@ typedef struct SaTexturePlacement {
     float x,y,scale_x,scale_y,rotation,anchor_x,anchor_y;
 } SaTexturePlacement;
 typedef struct SaSample {
-    double seconds, warmup;
+    double seconds, warmup, cycle_warmup; /* Held pose or animated lead-in, in seconds. */
     uint64_t revision;
     int32_t physics, draw;
     const int32_t *skins;

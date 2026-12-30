@@ -577,7 +577,7 @@ namespace adapter {
 // must start clean, including constraints that are initially disabled.
 // A constraint that missed a step must not integrate the whole dormant
 // interval against its first active pose. Leave live springs untouched.
-void Snapshots::prepare(Skeleton& skeleton,float priorClock,bool continuous) {
+void Snapshots::prepare(Skeleton& skeleton,float priorClock,bool continuous,float step) {
     auto& list=skeleton.getPhysicsConstraints();
     for (size_t i=0;i<list.size();++i) {
         auto& p=*list[i];
@@ -587,10 +587,12 @@ void Snapshots::prepare(Skeleton& skeleton,float priorClock,bool continuous) {
         if (continuous) p.getPose().setMix(p.getData().getSetupPose().getMix());
         if (priorClock<0 || (p._lastTime<priorClock && p.getPose().getMix()!=0))
             p.reset(skeleton);
+        else if (step>0 && !p._reset) p._lastTime=-step;
 #else
         if (continuous) p.setMix(p.getData().getMix());
         if (priorClock<0 || (p.getLastTime()<priorClock && p.getMix()!=0))
             p.reset();
+        else if (step>0 && !p.getReset()) p.setLastTime(-step);
 #endif
     }
 }
@@ -669,7 +671,8 @@ void adapter::Runtime::sample(const SaSample& sample,SaFrame& frame) {
     }
     if (sample.physics && skeleton->getPhysicsConstraints().size() && time>=0) {
         constexpr int hz=SA_PHYSICS_HZ;
-        const int warm=int(std::round(sample.warmup*hz));
+        const double lead=sample.cycle_warmup;
+        const int warm=lead>0?int(std::ceil(lead*hz-1e-8)):int(std::round(sample.warmup*hz));
         const double target=time*hz+warm;
         const int tick=int(std::floor(target+1e-8));
         const bool subframe=target-tick>1e-8;
@@ -678,18 +681,28 @@ void adapter::Runtime::sample(const SaSample& sample,SaFrame& frame) {
             if (it->first%hz && it->first!=tick) it=snapshots.saved.erase(it); else ++it;
         // A track switch changes the pose, not the physics clock. Let Spine
         // see the displacement from the previous step with authored inertia.
-        float priorClock=float(double(from)/hz);
-        auto advance=[&](double at,double previous,double clock,bool exact=false) {
+        float priorClock=lead>0 && from>=0?0.f:float(double(from)/hz);
+        auto advance=[&](double n,int prev,bool exact=false) {
+            // Align tick warm with AE time zero. A fractional first step keeps
+            // external controls on their original grid, even for odd periods.
+            double elapsed=subframe && n==target?time:(n-warm)/hz;
+            double prior=double(prev-warm)/hz;
+            double at=std::max(0.,elapsed),previous=prev<0?-1.:std::max(0.,prior);
+            double action=std::max(0.,elapsed+lead),last=prev<0?-1.:std::max(0.,prior+lead);
             applySkins(sample,at);
-            skeleton->setTime(float(clock));
+            // Spine subtracts two float timestamps. Use a relative clock for
+            // animated laps so a rounded-down delta can't skip a solver step.
+            float clock=lead>0?0.f:float(n/hz);
+            skeleton->setTime(clock);
             if (!exact && sample.motion && previous>=0 && at>previous) {
                 SaMotion m{};
                 if (!sample.motion(sample.user,previous,at,&m)) throw std::runtime_error(sae::tr("读取图层运动失败","Cannot read layer motion"));
                 if (m.degrees) skeleton->physicsRotate(m.pivot_x,m.pivot_y,m.degrees);
                 if (m.x || m.y) skeleton->physicsTranslate(m.x,m.y);
             }
-            pose(sample,at,previous);
-            Snapshots::prepare(*skeleton,priorClock,sample.physics==SA_PHYSICS_CONTINUOUS);
+            pose(sample,action,last);
+            float step=lead>0 && prev>=0 && !exact?float(action-last):0.f;
+            Snapshots::prepare(*skeleton,priorClock,sample.physics==SA_PHYSICS_CONTINUOUS,step);
             applyControls(sample,at);
             if (exact) {
                 // Animation timelines can reset a constraint. Restore the
@@ -697,17 +710,17 @@ void adapter::Runtime::sample(const SaSample& sample,SaFrame& frame) {
                 snapshots.restore(tick,*skeleton);
                 skeleton->updateWorldTransform(Physics_Pose);
             } else skeleton->updateWorldTransform(Physics_Update);
-            priorClock=float(clock);
+            priorClock=clock;
         };
         if (!subframe && from==tick)
-            advance(std::max(0.,double(tick-warm)/hz),tick?std::max(0.,double(tick-warm-1)/hz):-1.,double(tick)/hz,true);
+            advance(tick,tick-1,true);
         for (int n=from+1;n<=tick;++n) {
-            advance(std::max(0.0,double(n-warm)/hz),n==0?-1.0:std::max(0.0,double(n-warm-1)/hz),double(n)/hz);
+            advance(n,n-1);
             ++frame.simulated_steps;
             if (n%hz==0 || n==tick) snapshots.save(n,*skeleton);
         }
         if (subframe) {
-            advance(time,double(tick-warm)/hz,target/hz);
+            advance(target,tick);
             ++frame.simulated_steps;
         }
         applyPostBones();

@@ -112,6 +112,7 @@ struct Playback {
     double frame=0; // Host frame length in layer seconds.
     bool physics=true,continuousPhysics=true;
     double warmup=0;
+    int warmupCycles=0; // Positive counts replace the held-pose warm-up.
     Curve wind, gravity; // Additive physics forces for Spine 4.2+.
     std::vector<SliderDrive> sliders;
     std::vector<ConstraintDrive> constraints;
@@ -138,6 +139,7 @@ public:
     uint64_t revision() const { return revision_; }
     uint64_t baseRevision() const { return baseRevision_; }
     const Playback& settings() const { return settings_; }
+    double cycleWarmup() const { return cycleWarmup_; }
     const std::vector<int32_t>& skins() const { return skins_; }
     const std::vector<int32_t>& skinsAt(double time) const;
     const std::vector<int32_t>& hiddenAt(double time) const;
@@ -163,7 +165,7 @@ private:
     struct ResolvedIk { int32_t index,target; size_t source; };
     struct ResolvedBone { int32_t index; size_t source; };
     Playback settings_;
-    double loopMix_=0;
+    double loopMix_=0,cycleWarmup_=0;
     std::array<std::vector<Clip>,trackCapacity> clips_;
     std::vector<int32_t> skins_;
     std::vector<ResolvedSet> skinKeys_;

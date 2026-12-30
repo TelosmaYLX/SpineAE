@@ -237,7 +237,7 @@ SaFrame Player::sample(const Timeline& timeline,double seconds,SaSampleMode mode
     auto& initialSkins=timeline.skinsAt(seconds);
     auto revision=simulationRevision(timeline,!owner_->rig_.physics.empty());
     revision_=p.physics && !owner_->rig_.physics.empty() && revision && (p.controlRevision || p.motionRevision)?revision:0;
-    SaSample s{seconds,p.warmup,revision,physics,mode,
+    SaSample s{seconds,p.warmup,timeline.cycleWarmup(),revision,physics,mode,
                initialSkins.data(),uint32_t(initialSkins.size()),Query::resolve,&query,
                p.motion?Query::motion:nullptr,
                timeline.hasDynamicSkins()?Query::skinsAt:nullptr,

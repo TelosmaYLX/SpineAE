@@ -94,7 +94,7 @@ struct Motion {
 };
 struct Snapshots {
     std::map<int,std::vector<Motion>> saved;
-    static void prepare(spine::Skeleton&,float priorClock,bool continuous);
+    static void prepare(spine::Skeleton&,float priorClock,bool continuous,float step);
     void save(int tick,spine::Skeleton&);
     int restore(int tick,spine::Skeleton&);
 };

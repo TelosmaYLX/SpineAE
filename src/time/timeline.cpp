@@ -105,6 +105,7 @@ Timeline::Timeline(const Rig& rig,Playback settings) : settings_(std::move(setti
     auto both=[&](const auto& v) { hash.add(v); base.add(v); };
     both(settings_.repeatSequence);
     both(settings_.physics); both(settings_.continuousPhysics);
+    if (settings_.warmupCycles>0) settings_.warmup=0;
     both(settings_.warmup);
     both(settings_.wind); both(settings_.gravity);
     auto resolveSkins=[&](const std::vector<std::string>& names) {
@@ -247,7 +248,12 @@ Timeline::Timeline(const Rig& rig,Playback settings) : settings_(std::move(setti
             both(key.at); both(clips.back().action);
         }
     }
-    loopMix_=loopTransition(settings_.tracks[0].actions,settings_.sequenceDuration());
+    double period=settings_.sequenceDuration();
+    if (settings_.physics && !rig.physics.empty() && settings_.warmupCycles>0 && period>0) {
+        cycleWarmup_=period*settings_.warmupCycles;
+        both(cycleWarmup_);
+    }
+    loopMix_=loopTransition(settings_.tracks[0].actions,period);
     if (!clips_[0].empty() && clips_[0].back().action<0) loopMix_=0;
     both(loopMix_);
 }
