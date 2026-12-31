@@ -4,11 +4,14 @@
 #include <array>
 
 namespace sae::gpu {
-// The owner supplies memory for its current device, including opaque OpenCL buffers.
+// The owner supplies memory for its current device, including opaque GPU buffers.
 struct Memory {
     virtual ~Memory()=default;
     virtual void* allocate(size_t bytes)=0;
     virtual void release(void* address) noexcept=0;
+    // Metal wraps page-aligned spans of host storage for private-buffer transfers.
+    virtual void* allocateHost(size_t bytes) { return ::operator new(bytes); }
+    virtual void releaseHost(void* address) noexcept { ::operator delete(address); }
 };
 // The caller identifies all samples and render settings. The region is
 // independent of destination pitch, which can change between AE checkouts.
@@ -35,6 +38,7 @@ struct Renderer {
     virtual void purge(Memory&) noexcept=0;
 };
 std::unique_ptr<Renderer> makeOpenCL(void* context,void* device,size_t budget=Renderer::defaultBudget);
+std::unique_ptr<Renderer> makeMetal(void* device,size_t budget=Renderer::defaultBudget);
 
 class Cuda final : public Renderer {
 public:
