@@ -118,7 +118,7 @@ void convert(const Texture& t,Texture& result,cmsHPROFILE dest,bool pma,
                                cmsFLAGS_COPY_ALPHA|cmsFLAGS_NOCACHE),cmsDeleteTransform);
         if (!transform) throw std::runtime_error(sae::tr("无法转换贴图颜色 ","Cannot convert texture colors for ")+t.path.filename().u8string());
         if (gray) {
-            // WIC expanded gray to RGB. Pack one channel and alpha in bounded batches.
+            // Decoders expand gray to RGB. Pack one channel and alpha in bounded batches.
             float samples[2048];
             for (size_t start=0;start<count;) {
                 auto n=std::min<size_t>(count-start,std::size(samples)/2);
