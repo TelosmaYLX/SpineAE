@@ -5,6 +5,8 @@ set(frameworks "${package}/SpineAE.plugin/Contents/Frameworks")
 set(SAE_SIGN_IDENTITY "-" CACHE STRING "macOS code signing identity (- for local ad hoc signing)")
 find_program(XCRUN xcrun REQUIRED)
 find_program(CODESIGN codesign REQUIRED)
+# CTest and the mounted DMG must match the same build, including CPU-only builds.
+file(GENERATE OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/shared/metal-library.txt" CONTENT "${SAE_METALLIB}")
 # A generator expression keeps multi-config generators from inserting an extra
 # Debug/Release directory between the bundle and its Mach-O files.
 set_target_properties(SpineAECore PROPERTIES LIBRARY_OUTPUT_DIRECTORY "$<1:${frameworks}>"
@@ -32,7 +34,7 @@ function(sae_bundle name type folder rpath)
         COMMAND "${XCRUN}" --sdk macosx Rez -useDF "${expanded}" -o "${resource}"
         DEPENDS "${pipl}" shared/pipl.h "${CMAKE_CURRENT_BINARY_DIR}/shared/version.h"
             "${AE_SDK}/Resources/AE_General.r" "${AE_SDK}/Headers/AEConfig.h" "${AE_SDK}/Headers/AE_EffectVers.h"
-        VERBATIM)
+        COMMAND_EXPAND_LISTS VERBATIM)
     add_library(${name} MODULE "${folder}/entry.cpp" "${resource}")
     target_include_directories(${name} PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
     target_link_libraries(${name} PRIVATE SpineAECore sae_sdk)

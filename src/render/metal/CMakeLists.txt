@@ -1,6 +1,15 @@
 find_program(XCRUN xcrun REQUIRED)
 find_program(XXD xxd REQUIRED)
+# Xcode 26 ships the compiler separately. CPU builds never need this component.
+if("$ENV{GITHUB_ACTIONS}" STREQUAL "true")
+    execute_process(COMMAND "${XCRUN}" --sdk macosx metal --version
+        RESULT_VARIABLE metal_status OUTPUT_QUIET ERROR_QUIET)
+    if(NOT metal_status EQUAL 0)
+        execute_process(COMMAND xcodebuild -downloadComponent MetalToolchain COMMAND_ERROR_IS_FATAL ANY)
+    endif()
+endif()
 set(metallib "${CMAKE_CURRENT_BINARY_DIR}/raster.metallib")
+set(SAE_METALLIB "${metallib}" PARENT_SCOPE)
 set(air "${CMAKE_CURRENT_BINARY_DIR}/raster.air")
 add_custom_command(OUTPUT "${metallib}.inc" BYPRODUCTS "${air}" "${metallib}"
     COMMAND "${XCRUN}" --sdk macosx metal -std=macos-metal2.4 -fno-fast-math -ffp-contract=off

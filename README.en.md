@@ -139,7 +139,9 @@ Metal is enabled by default. Use `./build.sh -DSAE_METAL=OFF` for a CPU-only bui
 
 #### Testing macOS distribution images
 
-On a Mac with a Metal device, run `ctest --test-dir build-mac -R '^metal$' -V` to compare GPU and CPU output and test caching, cross-queue synchronization and memory pressure. Without a device, CTest skips this test. The build still verifies the embedded shader library, both kernel entry points and the effects' PiPL flags. In AE 2027, switch the same project between Metal and Software Only. Compare previews and exports with split layers, replacement layers and blend groups at 8, 16 and 32 bpc.
+On a Mac with a Metal device, run `ctest --test-dir build-mac -R '^metal$' -V` to compare GPU and CPU output and test caching, cross-queue synchronization and memory pressure. Local builds skip this test without a device. In AE 2027, switch the same project between Metal and Software Only. Compare previews and exports with split layers, replacement layers and blend groups at 8, 16 and 32 bpc.
+
+Distribution builds verify a CPU-only plug-in first and then enable Metal in the same build tree. Both passes test loading, signatures and the full PiPL effect flags. CI requires the sample comparisons to run on a Metal device before packaging. The mounted DMG goes through the same bundle checks, including a byte-for-byte comparison with the compiled shader library.
 
 [GitHub Actions](.github/workflows/macos.yml) runs `./build.sh` and `./tools/package_mac.sh` on Apple Silicon and Intel runners. Maintainers with permission to use the Mac SDK can provision a repository once with Python 3.10 or later and an authenticated GitHub CLI. Replace `OWNER/REPO` with the intended repository.
 

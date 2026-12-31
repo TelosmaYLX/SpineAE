@@ -139,7 +139,9 @@ Mac 环境见 [macOS 构建与安装](#macos)。以下为 Windows 发行版要�
 
 #### macOS 构建与分发测试
 
-在有 Metal 设备的 Mac 上用 `ctest --test-dir build-mac -R '^metal$' -V` 复测 GPU 与 CPU 输出、缓存、跨队列同步和内存不足时的回退。没有设备时该项标记为跳过，构建仍校验内嵌着色器库、两个内核入口和效果的 PiPL 标志。AE 2027 实机验收时，在同一工程切换 Metal 和软件渲染，对比 8、16、32 bpc 下分层、替换图层和混合组的预览及导出。
+在有 Metal 设备的 Mac 上用 `ctest --test-dir build-mac -R '^metal$' -V` 复测 GPU 与 CPU 输出、缓存、跨队列同步和内存不足时的回退。没有设备时本地会跳过该项。AE 2027 实机验收时，在同一工程切换 Metal 和软件渲染，对比 8、16、32 bpc 下分层、替换图层和混合组的预览及导出。
+
+分发构建先验证纯 CPU 插件，再在同一目录启用 Metal 重建。两次都检查插件加载、签名和完整的 PiPL 效果标志。CI 必须在 Metal 设备上运行样例对照，才会打包 DMG。挂载镜像后再次检查插件，并与本次编译的着色器库逐字节核对。
 
 [GitHub Actions](.github/workflows/macos.yml) 在 Apple Silicon 和 Intel 运行器上分别执行 `./build.sh` 和 `./tools/package_mac.sh`。维护者只需为仓库配置一次 Mac SDK。确认拥有 SDK 使用权限后，用已登录的 GitHub CLI 和 Python 3.10 以上运行以下命令，将仓库名换成自己的目标仓库。
 

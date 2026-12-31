@@ -32,7 +32,8 @@ hdiutil create -quiet -ov -format UDZO -fs HFS+ -volname "SpineAE $version" -src
 hdiutil verify "$image"
 hdiutil attach -readonly -nobrowse -mountpoint "$mount" "$image"
 test -s "$mount/licenses/SpineAE.txt"
-python3 tests/bundle.py "$mount/SpineAE" "$version" "$arch" build-mac/src/ae/shared/version.h
+python3 tests/bundle.py "$mount/SpineAE" "$version" "$arch" \
+    build-mac/src/ae/shared/version.h build-mac/src/ae/shared/metal-library.txt
 # CTest loads the console first. Reverse the order on the mounted volume so that
 # each loader has to find the shared library before it is already in memory.
 build-mac/bin/test_plugin "$mount/SpineAE/SpineAEConsole.plugin/Contents/MacOS/SpineAEConsole" \
