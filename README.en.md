@@ -124,9 +124,11 @@ This repository does not vendor proprietary SDKs or upstream Spine runtime sourc
 
 ### macOS
 
-The default deployment target is macOS 14. Sign in to GitHub, open a successful [macOS build on main](https://github.com/TelosmaYLX/SpineAE/actions/workflows/macos.yml?query=branch%3Amain) and download the DMG under **Artifacts**. Match the AE process architecture. Choose `arm64` for native Apple Silicon or `x86_64` for Intel. Artifacts are available for 14 days.
+The default deployment target is macOS 14. Sign in to GitHub, open a successful [macOS build on main](https://github.com/TelosmaYLX/SpineAE/actions/workflows/macos.yml?query=branch%3Amain) and download the ZIP under **Artifacts**. Match the AE process architecture. Choose `arm64` for native Apple Silicon or `x86_64` for Intel. Artifacts are available for 14 days.
 
-Quit AE, copy the entire `SpineAE` folder into the After Effects `Plug-ins/` folder and restart AE. Keep the two bundles together. Development builds are signed ad hoc and have not been notarized by Apple.
+Quit AE, extract the ZIP, copy the entire `SpineAE` folder into the After Effects `Plug-ins/` folder and restart AE. Replace the old folder when updating. Development builds are signed ad hoc and have not been notarized by Apple.
+
+Windows exports all three entry points from one `SpineAE.aex`. On macOS, `SpineAEConsole.plugin` registers the panel and importer at startup as an AEGP. `SpineAE.plugin` provides the main and split-layer effects. Keep both bundles together so they can load the same core library.
 
 Choose Mercury GPU Acceleration (Metal) under Project Settings → Video Rendering and Effects to enable Metal for both the main and split-layer effects. Software Only and failed device setup use the multi-threaded CPU renderer.
 
@@ -135,21 +137,21 @@ To build from source, follow these steps in a graphical Mac login session.
 1. Install Xcode with `Rez`, Git, Python 3.10 or later, CMake 3.23 or later, and Ninja. If Xcode 26 lacks the [Metal compiler](https://developer.apple.com/documentation/xcode/downloading-and-installing-additional-xcode-components), run `xcodebuild -downloadComponent MetalToolchain`.
 2. Download the Mac SDK from [Adobe Developer](https://developer.adobe.com/after-effects/). Place the extracted `AfterEffectsSDK` directory at `docs/AfterEffectsSDK_27.0_mac/` with `Examples/Headers/AE_Effect.h` directly below it. Alternatively, set `AE_SDK` to the SDK root or its `Examples` directory. Keep the SDK out of Git.
 3. Run `./build.sh` from the repository root. It fetches missing runtime snapshots and samples, builds the dependencies and plug-ins, signs locally and runs CTest. Tests cover loading both bundles, PiPL and signature verification, the AppKit panel in both languages, the nine runtime lines and image decoding. For incremental builds, run `cmake --build build-mac --target SpineAE`.
-4. Copy the entire `dist/SpineAE/` folder into the target After Effects `Plug-ins/` folder and restart AE. Keep `SpineAEConsole.plugin` and `SpineAE.plugin` together. The console registers the AEGP and AEIO importer. The effect bundle contains both effects and the private library shared by the pair. Include `dist/licenses/` when distributing. The default ad hoc signature is for development. The script does not notarize.
+4. Copy the entire `dist/SpineAE/` folder into the target After Effects `Plug-ins/` folder and restart AE. Run `./tools/package_mac.sh` to create a native ZIP under `dist/v<version>/` with installation instructions and a combined `LICENSE.txt`.
 5. In a new empty project, run the [macOS host check](tests/host/macos.jsx) to test binary footage imports and effect registration. Open Window → SpineAE and import a rig with a non-ASCII path. Check docking, bone picking, clip dragging, undo and redo, split layers, playback and project reopening. Use trackpad zoom and the context or More menus for timeline edits.
 
 Metal is enabled by default. Use `./build.sh -DSAE_METAL=OFF` for a CPU-only build or `./build.sh -DSAE_METAL=ON` to re-enable Metal. CMake remembers the setting.
 
-#### Testing macOS distribution images
+#### Testing macOS distribution packages
 
 On a Mac with a Metal device, run `ctest --test-dir build-mac -R '^metal$' -V` to compare GPU and CPU output and test caching, cross-queue synchronization and memory pressure. Local builds skip this test without a device. In AE 2027, switch the same project between Metal and Software Only. Compare previews and exports with split layers, replacement layers and blend groups at 8, 16 and 32 bpc.
 
-Distribution builds verify a CPU-only plug-in first and then enable Metal in the same build tree. Both passes test loading, signatures and the full PiPL effect flags. CI requires the sample comparisons to run on a Metal device before packaging. The mounted DMG goes through the same bundle checks, including a byte-for-byte comparison with the compiled shader library.
+Distribution builds verify a CPU-only plug-in first and then enable Metal in the same build tree. Both passes test loading, signatures and the full PiPL effect flags. Release builds strip private symbols from the shared core before signing. CI requires the sample comparisons to run on a Metal device before packaging. The extracted ZIP goes through the same bundle checks, including a byte-for-byte comparison with the compiled shader library.
 
 The [GitHub Actions workflow](.github/workflows/macos.yml) runs natively on both Apple Silicon and Intel.
 
 - Pull requests targeting `main` run `./build.sh -DSAE_BUILD_AE=OFF -DSAE_METAL=ON` to test the core libraries and Metal without the private SDK. Manual runs on other branches or tags use the same checks.
-- Each push or merge to `main` runs `./build.sh` and `./tools/package_mac.sh`. Each runner mounts the DMG and loads the plug-ins in reverse order before uploading the verified image. To rebuild, select `main` under **Actions → macOS plug-ins → Run workflow**.
+- Each push or merge to `main` runs `./build.sh` and `./tools/package_mac.sh`. Each runner extracts the ZIP and loads the effect before the console to verify that either bundle can locate the core library. Only verified ZIPs are uploaded. To rebuild, select `main` under **Actions → macOS plug-ins → Run workflow**.
 - If a runner times out in the queue, rerun just the failed job. CI uses mock AE suites. Verify previews and exports in After Effects as described above.
 
 Maintainers with permission to use the Mac SDK can provision a repository once with Python 3.10 or later and an authenticated GitHub CLI. Replace `OWNER/REPO` with the intended repository.
@@ -259,4 +261,4 @@ Issues and Pull Requests are welcome!
 ## License
 
 - SpineAE source code is released under the [MIT License](LICENSE).
-- Official Spine Runtimes fetched and statically linked at build time are governed by Esoteric Software's [Spine Runtimes License](https://esotericsoftware.com/spine-runtimes-license) and [Spine Editor License (Section 2)](https://esotericsoftware.com/spine-editor-license). When using or redistributing compiled binaries containing the Spine Runtimes, include the generated `dist/licenses/` folder and ensure compliance with Spine Editor licensing requirements.
+- Official Spine Runtimes fetched and statically linked at build time are governed by Esoteric Software's [Spine Runtimes License](https://esotericsoftware.com/spine-runtimes-license) and [Spine Editor License (Section 2)](https://esotericsoftware.com/spine-editor-license). When using or redistributing compiled binaries containing the Spine Runtimes, include the generated `dist/licenses/` folder or the `LICENSE.txt` in the macOS ZIP and ensure compliance with Spine Editor licensing requirements.

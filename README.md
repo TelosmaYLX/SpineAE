@@ -124,9 +124,11 @@ Windows 版从 [Releases](https://github.com/TelosmaYLX/SpineAE/releases) 下载
 
 ### macOS
 
-默认部署目标为 macOS 14。登录 GitHub，在 [main 的 macOS 构建记录](https://github.com/TelosmaYLX/SpineAE/actions/workflows/macos.yml?query=branch%3Amain) 打开一次成功的构建，从 **Artifacts** 下载与 AE 进程架构一致的 DMG。Apple Silicon 原生运行选 `arm64`，Intel 选 `x86_64`。构建产物保留 14 天。
+默认部署目标为 macOS 14。登录 GitHub，在 [main 的 macOS 构建记录](https://github.com/TelosmaYLX/SpineAE/actions/workflows/macos.yml?query=branch%3Amain) 打开一次成功的构建，从 **Artifacts** 下载与 AE 进程架构一致的 ZIP。Apple Silicon 原生运行选 `arm64`，Intel 选 `x86_64`。构建产物保留 14 天。
 
-退出 AE，将镜像内整个 `SpineAE` 文件夹复制到 AE 的 `Plug-ins/` 后重新启动。保留两个插件的相对位置。开发版使用临时签名，未经 Apple 公证。
+退出 AE，解压 ZIP，只需将整个 `SpineAE` 文件夹复制到 AE 的 `Plug-ins/` 后重启。升级时替换旧文件夹。开发版使用临时签名，未经 Apple 公证。
+
+Windows 将三个入口打包进一个 `SpineAE.aex`。macOS 将启动时注册面板和导入器的 `SpineAEConsole.plugin`（AEGP）与提供主效果和分层效果的 `SpineAE.plugin`（效果）分别注册。它们共用一份核心库，必须保留在同一文件夹里。
 
 在 AE「项目设置 → 视频渲染和效果」中选择「Mercury GPU 加速 (Metal)」，主效果和分层效果均可用 Metal 渲染。选择软件渲染或设备初始化失败时使用多线程 CPU。
 
@@ -135,7 +137,7 @@ Windows 版从 [Releases](https://github.com/TelosmaYLX/SpineAE/releases) 下载
 1. 安装 Xcode（含 `Rez`）、Git、Python 3.10 以上、CMake 3.23 以上及 Ninja。若 Xcode 26 缺少 [Metal 编译工具](https://developer.apple.com/documentation/xcode/downloading-and-installing-additional-xcode-components)，运行 `xcodebuild -downloadComponent MetalToolchain`。
 2. 从 [Adobe Developer](https://developer.adobe.com/after-effects/) 获取 Mac 版 SDK。将解压出的 `AfterEffectsSDK` 目录改名为 `AfterEffectsSDK_27.0_mac` 并放入 `docs/`，确认存在 `docs/AfterEffectsSDK_27.0_mac/Examples/Headers/AE_Effect.h`。也可设置 `AE_SDK` 指向 SDK 根目录或 `Examples`。SDK 不提交到 Git。
 3. 在仓库根目录执行 `./build.sh`。脚本按版本清单补齐运行库与样例，构建依赖和插件，使用本地临时签名并运行 CTest。测试包含双包加载、PiPL 与签名、两种语言的 AppKit 面板、九版素材及图像解码。已有源码时可用 `cmake --build build-mac --target SpineAE` 增量构建两个包。
-4. 测试通过后将整个 `dist/SpineAE/` 复制到目标 After Effects 的 `Plug-ins/`，重启 AE。保留同目录的 `SpineAEConsole.plugin` 和 `SpineAE.plugin`，前者注册 AEGP 和 AEIO，后者提供主效果、分层效果和双方共用的动态库。分发时附带 `dist/licenses/`。本地签名仅用于开发，脚本不做公证。
+4. 测试通过后，将整个 `dist/SpineAE/` 复制到目标 After Effects 的 `Plug-ins/`，重启 AE。运行 `./tools/package_mac.sh` 在 `dist/v<版本号>/` 生成当前架构的 ZIP，包含安装说明和合并的 `LICENSE.txt`。
 5. 新建空工程，运行 [macOS 宿主检查脚本](tests/host/macos.jsx)，检查各版二进制素材导入和两个效果的注册。再从「窗口 → SpineAE」打开控制台，导入带中文路径的骨架，检查停靠、骨骼拾取、片段拖动、撤销重做、分层、连续预览和保存重开。时间轴支持触控板缩放，部分编辑命令在右键或「更多」菜单中。
 
 默认启用 Metal。纯 CPU 构建用 `./build.sh -DSAE_METAL=OFF`，恢复用 `./build.sh -DSAE_METAL=ON`。CMake 会记住该选项。
@@ -144,12 +146,12 @@ Windows 版从 [Releases](https://github.com/TelosmaYLX/SpineAE/releases) 下载
 
 在有 Metal 设备的 Mac 上用 `ctest --test-dir build-mac -R '^metal$' -V` 复测 GPU 与 CPU 输出、缓存、跨队列同步和内存不足时的回退。没有设备时本地会跳过该项。AE 2027 实机验收时，在同一工程切换 Metal 和软件渲染，对比 8、16、32 bpc 下分层、替换图层和混合组的预览及导出。
 
-分发构建先验证纯 CPU 插件，再在同一目录启用 Metal 重建。两次都检查插件加载、签名和完整的 PiPL 效果标志。CI 必须在 Metal 设备上运行样例对照，才会打包 DMG。挂载镜像后再次检查插件，并与本次编译的着色器库逐字节核对。
+分发构建先验证纯 CPU 插件，再在同一目录启用 Metal 重建。两次都检查插件加载、签名和完整的 PiPL 效果标志。Release 构建在签名前移除共享核心的内部符号。CI 必须在 Metal 设备上运行样例对照，才会打包 ZIP。解压后再次检查插件，并与本次编译的着色器库逐字节核对。
 
 [GitHub Actions 工作流](.github/workflows/macos.yml) 在 Apple Silicon 和 Intel 上分别进行原生验证。
 
 - 向 `main` 提交 PR 时，两个架构均执行 `./build.sh -DSAE_BUILD_AE=OFF -DSAE_METAL=ON`，验证核心库和 Metal，无需私有 SDK。手动选择其他分支或标签时执行相同检查。
-- 每次推送或合并到 `main` 都会运行 `./build.sh` 和 `./tools/package_mac.sh`。挂载 DMG 后，以相反顺序加载两个插件。只有验证通过的镜像才会上传。需要重新生成时，在 **Actions → macOS plug-ins → Run workflow** 选择 `main`。
+- 每次推送或合并到 `main` 都会运行 `./build.sh` 和 `./tools/package_mac.sh`。解压后先加载效果，再加载控制台，检查两种加载顺序都能找到共享库。只有通过验证的 ZIP 才会上传。需要重新生成时，在 **Actions → macOS plug-ins → Run workflow** 选择 `main`。
 - 如果运行器排队超时，可在对应记录中只重试失败的任务。CI 使用模拟 AE 套件，实际预览和导出仍需在 AE 内验收。
 
 维护者只需为仓库配置一次 Mac SDK。确认拥有 SDK 使用权限后，用已登录的 GitHub CLI 和 Python 3.10 以上运行以下命令，将仓库名换成自己的目标仓库。
@@ -259,4 +261,4 @@ SpineAE/
 ## 许可协议
 
 - 本项目源代码采用 [MIT License](LICENSE) 开源。
-- 构建期拉取并静态链接的 Spine 官方运行库遵循 Esoteric Software 的 [Spine Runtimes License](https://esotericsoftware.com/spine-runtimes-license) 与 [Spine Editor License（第 2 条）](https://esotericsoftware.com/spine-editor-license)。使用或再分发包含 Spine 运行库的编译产物时，请随附构建生成的 `dist/licenses/` 并确保符合相应的 Spine Editor 许可要求。
+- 构建期拉取并静态链接的 Spine 官方运行库遵循 Esoteric Software 的 [Spine Runtimes License](https://esotericsoftware.com/spine-runtimes-license) 与 [Spine Editor License（第 2 条）](https://esotericsoftware.com/spine-editor-license)。使用或再分发包含 Spine 运行库的编译产物时，请随附构建生成的 `dist/licenses/` 或 macOS ZIP 中的 `LICENSE.txt` 并确保符合相应的 Spine Editor 许可要求。
