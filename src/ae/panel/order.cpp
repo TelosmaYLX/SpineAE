@@ -6,13 +6,6 @@
 #include <iterator>
 
 namespace sae::ae::panel {
-namespace {
-bool available(const Parts& parts,const std::vector<std::string>& names,bool fixed=false) {
-    auto freeSlot=[&](const auto& name){return partIndex(parts,name)<0;};
-    if (fixed) return !names.empty() && std::all_of(names.begin(),names.end(),freeSlot);
-    return std::any_of(names.begin(),names.end(),freeSlot);
-}
-}
 
 int View::partLabelWidth(int width) const {
     return std::max(px(60),std::min(px(138),width*2/5));
@@ -305,56 +298,6 @@ void View::editParts(Parts next) {
     deselect();
     SetFocus(get(List));
     submit(std::move(request));
-}
-
-void View::addParts(bool fixed) {
-    const auto& parts=state.binding.parts;
-    if (!available(parts,slots,fixed)) return;
-    auto next=parts;
-    if (fixed) next.push_back({slots,true});
-    else {
-        auto at=std::find_if(next.begin(),next.end(),[](auto& p){return p.fixed;});
-        Parts additions;
-        for (auto& slot:slots)
-            if (partIndex(parts,slot)<0) additions.push_back({{slot}});
-        next.insert(at,std::make_move_iterator(additions.begin()),std::make_move_iterator(additions.end()));
-    }
-    editParts(std::move(next));
-}
-void View::renamePart(int i) {
-    if (i<0 || i>=int(state.binding.parts.size())) return;
-    auto next=state.binding.parts;
-    auto& part=next[i];
-    auto name=wide(part.layerName(state.binding.file));
-    if (editLayerName(root,name)) {
-        part.name=utf8(name);
-        editParts(std::move(next));
-    }
-}
-void View::removeParts(const std::vector<std::string>& names) {
-    auto next=state.binding.parts;
-    for (auto& part:next) {
-        auto& members=part.slots;
-        members.erase(std::remove_if(members.begin(),members.end(),[&](auto& member){
-            return std::find(names.begin(),names.end(),member)!=names.end();
-        }),members.end());
-    }
-    next.erase(std::remove_if(next.begin(),next.end(),[](auto& p){return p.slots.empty();}),next.end());
-    editParts(std::move(next));
-}
-
-void View::toggleSlots(const std::vector<std::string>& names) {
-    if (names.empty()) return;
-    auto next=state.currentHidden();
-    bool anyVisible=std::any_of(names.begin(),names.end(),[&](auto& s){
-        return std::find(next.begin(),next.end(),s)==next.end();
-    });
-    for (auto& name:names) {
-        auto it=std::find(next.begin(),next.end(),name);
-        if (anyVisible && it==next.end()) next.push_back(name);
-        else if (!anyVisible && it!=next.end()) next.erase(it);
-    }
-    send(Command::slotVisibility,std::move(next));
 }
 
 // Keep the list's normal keyboard navigation, selection and scrollbar. Only

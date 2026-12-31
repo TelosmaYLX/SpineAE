@@ -417,9 +417,6 @@ const wchar_t* modeHint(int primary) {
     }
 }
 }
-std::wstring textureLayerLabel(int number,const std::wstring& name) {
-    return std::to_wstring(number)+L". "+name;
-}
 SlotTextureResult editSlotTexture(HWND owner,const SlotTextureInfo& info,const PickTextureFile& pickFile) {
     constexpr int restoreId=66;
     struct Editor final : Dialog {

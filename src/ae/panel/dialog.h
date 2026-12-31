@@ -1,9 +1,13 @@
 #pragma once
 #include "model/console.h"
 #include "model/labels.h"
+#include "shared/window.h"
+#ifdef _WIN32
 #include "panel/popup.h"
+#endif
 
 namespace sae::ae::panel {
+#ifdef _WIN32
 struct Dialog {
     HWND window{},hot{};
     HFONT font{},heading{};
@@ -37,6 +41,8 @@ private:
     static INT_PTR CALLBACK proc(HWND,UINT,WPARAM,LPARAM);
 };
 
+#endif
+
 enum class SlotTextureAction { cancel, bindLayer, importFile, createComp, restore };
 struct SlotTextureResult {
     SlotTextureAction action=SlotTextureAction::cancel;
@@ -48,14 +54,14 @@ struct SlotTextureResult {
     bool includeReference=true;
     bool openComp=true;
 };
-using PickTextureFile=std::function<fs::path(HWND)>;
+using PickTextureFile=std::function<fs::path(NativeWindow)>;
 std::wstring textureLayerLabel(int number,const std::wstring& name);
-SlotTextureResult editSlotTexture(HWND,const SlotTextureInfo&,const PickTextureFile& pickFile={});
-bool editLayerName(HWND,std::wstring&);
-bool confirmClear(HWND);
-void missingSplit(HWND);
-void wrongJson(HWND);
-bool fileReport(HWND,const std::wstring&,const wchar_t* action=nullptr);
-void textureReport(HWND,const std::wstring&);
-void showError(HWND,const std::wstring&);
+SlotTextureResult editSlotTexture(NativeWindow,const SlotTextureInfo&,const PickTextureFile& pickFile={});
+bool editLayerName(NativeWindow,std::wstring&);
+bool confirmClear(NativeWindow);
+void missingSplit(NativeWindow);
+void wrongJson(NativeWindow);
+bool fileReport(NativeWindow,const std::wstring&,const wchar_t* action=nullptr);
+void textureReport(NativeWindow,const std::wstring&);
+void showError(NativeWindow,const std::wstring&);
 }

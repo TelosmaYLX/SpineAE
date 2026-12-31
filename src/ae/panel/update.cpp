@@ -8,9 +8,6 @@
 namespace sae::ae::panel {
 namespace {
 constexpr int visible=6,policyId=22,refreshId=23,choiceId=100;
-std::wstring display(const Target& t) {
-    return wide(t.slot.empty()?t.name:t.slot+" / "+t.name);
-}
 std::wstring duration(double value) {
     wchar_t text[48]{};
     swprintf_s(text,tr(L"%.4g 秒",L"%.4g s"),value);
@@ -60,7 +57,6 @@ struct UpdateDialog final : Dialog {
     }
     explicit UpdateDialog(AssetUpdate& u):update(u) {}
     void showRows() {
-        const wchar_t* types[]={tr(L"缺失动画",L"Animation"),tr(L"时长变化",L"Duration"),tr(L"缺失骨骼",L"Bone"),tr(L"缺失点附件",L"Point"),tr(L"缺失皮肤",L"Skin"),tr(L"分层插槽",L"Split slot"),tr(L"固定插槽",L"Fixed slot"),tr(L"缺失 IK",L"IK"),tr(L"缺失滑块",L"Slider"),tr(L"缺失路径约束",L"Path"),tr(L"缺失变换约束",L"Transform"),tr(L"贴图替换",L"Texture slot")};
         for (int i=0;i<visible && first+i<int(update.rows.size());++i) {
             auto& row=update.rows[first+i];
             int y=52+35*i;
@@ -71,8 +67,8 @@ struct UpdateDialog final : Dialog {
                 label(400+i,L"",335,y,245);
                 box=combo(choiceId+i,335,y,245);
             }
-            SetDlgItemTextW(window,200+i,types[int(row.kind)]);
-            SetDlgItemTextW(window,300+i,display(row.old).c_str());
+            SetDlgItemTextW(window,200+i,updateType(row.kind));
+            SetDlgItemTextW(window,300+i,updateTarget(row.old).c_str());
             bool timing=row.kind==Change::duration;
             ShowWindow(box,timing?SW_HIDE:SW_SHOWNA);
             ShowWindow(GetDlgItem(window,400+i),timing?SW_SHOWNA:SW_HIDE);
@@ -86,11 +82,8 @@ struct UpdateDialog final : Dialog {
                 if (SendMessageW(box,CB_ADDSTRING,0,LPARAM(name.c_str()))<0)
                     throw std::runtime_error(tr("无法加载更新选项","Cannot load update options"));
             };
-            addOption(row.kind==Change::fixed?tr(L"请选择固定插槽",L"Select a fixed slot"):row.kind==Change::split?tr(L"请选择分层插槽",L"Select a split slot"):row.kind==Change::action?tr(L"保留占位",L"Keep placeholder"):
-                      row.kind==Change::texture?labels::restoreTexture():
-                      row.kind==Change::ik || row.kind==Change::slider || row.kind==Change::path || row.kind==Change::transform?labels::unbindConstraint():
-                      row.kind==Change::skin?tr(L"保留名称，暂不使用",L"Keep name and skip"):tr(L"保留原空对象和关键帧",L"Keep null and keyframes"));
-            for (auto& t:update.options.at(row.kind)) addOption(display(t));
+            addOption(updateDefault(row.kind));
+            for (auto& t:update.options.at(row.kind)) addOption(updateTarget(t));
             SendMessageW(box,CB_SETCURSEL,row.choice+1,0);
         }
     }

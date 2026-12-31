@@ -13,7 +13,6 @@
 
 namespace sae::ae::panel {
 namespace {
-constexpr int levels[]={80,90,100,110,125,150};
 template<class T>
 void toggle(std::vector<T>& v,const T& t) {
     auto it=std::find(v.begin(),v.end(),t);
@@ -74,33 +73,16 @@ void View::setShowFrames(bool frames) {
         InvalidateRect(root,nullptr,false);
     }
 }
-std::wstring View::formatTime(double value,bool unit) const {
-    auto frame=currentLane().frame;
-    if (showFrames && frame>0) {
-        long long n=std::llround(value/frame);
-        return std::to_wstring(n)+(unit?L" f":L"");
-    }
-    wchar_t buf[32]{};
-    std::swprintf(buf,std::size(buf),unit?L"%.2f s":L"%.4g",value);
-    return buf;
-}
-double View::parseTime(const wchar_t* text,bool& ok) const {
-    wchar_t* end=nullptr;
-    double value=std::wcstod(text,&end);
-    ok=end!=text && !*end && std::isfinite(value);
-    if (ok && showFrames && currentLane().frame>0) value*=currentLane().frame;
-    return value;
-}
 RECT View::unitRect() const {
     auto r=strip();
     auto bar=rangeBar();
     return {px(4),bar.track.bottom,r.left-px(6),r.top};
 }
 View::View(HWND parent,Submit callback,int percent)
-    : container(parent),submit([this,send=std::move(callback)](Request r) {
+    : submit([this,send=std::move(callback)](Request r) {
         r.compId=state.compId;
         send(std::move(r));
-    }),showFrames(preferredFrames()),zoom(percent) {
+    }),showFrames(preferredFrames()),zoom(percent),container(parent) {
     auto child=[](HWND parent,const wchar_t* cls,const wchar_t* title,DWORD style,int id) {
         auto w=CreateWindowExW(0,cls,title,WS_CHILD|style,0,0,1,1,parent,
                                reinterpret_cast<HMENU>(INT_PTR(id)),GetModuleHandleW(nullptr),nullptr);
@@ -184,6 +166,7 @@ View::View(HWND parent,Submit callback,int percent)
     DragAcceptFiles(root,TRUE);
     ShowWindow(root,SW_SHOWNA);
 }
+NativeWindow View::window() const { return root; }
 View::~View() {
     if (container) RemoveWindowSubclass(container,relay,UINT_PTR(this));
     editing=nullptr;
@@ -292,13 +275,7 @@ void View::buttons(bool selection) {
     EnableWindow(get(Apply),!skins.empty() && skins!=currentSkins);
     EnableWindow(get(ResetSkins),!skins.empty() || !currentSkins.empty());
     EnableWindow(get(KeySkin),bool(state.rig));
-    uncontrolledBones.clear();
-    controlledBones.clear();
-    for (auto& target:selected) {
-        if (!target.slot.empty()) continue;
-        auto& names=state.boneDriverSlot(target.name)<0?uncontrolledBones:controlledBones;
-        names.push_back(target.name);
-    }
+    driverChoices();
     EnableWindow(get(ControlBone),!uncontrolledBones.empty());
     EnableWindow(get(UnbindBone),!controlledBones.empty());
     constraintButtons();
@@ -447,9 +424,6 @@ void View::message(std::string text) {
     if (buttonFooter()) layout();
     InvalidateRect(root,nullptr,false);
 }
-bool View::listsTarget(const Target& target) const {
-    return std::any_of(data.begin(),data.end(),[&](const Row& row){return row.pin() && row.target==target;});
-}
 void View::rebuild(bool preserve) {
     KillTimer(root,2);searchPending=false;
     hideClipTip();
@@ -503,77 +477,21 @@ void View::flatten(bool preserve) {
     auto top=preserve?SendMessageW(list,LB_GETTOPINDEX,0,0):0;
     SendMessageW(list,WM_SETREDRAW,false,0);
     SendMessageW(list,LB_RESETCONTENT,0,0);
-    visible.clear();
-    std::vector<std::vector<int>> children(data.size()+1);
-    for (size_t i=0;i<data.size();++i) children.at(data[i].parent+1).push_back(int(i));
-    bool branches=false;
-    auto walk=[&](auto& self,int parent,int depth)->void {
-        for (int i:children[parent+1]) {
-            auto& row=data[i];
-            int branch=int(children[i+1].size());
-            branches|=branch!=0;
-            visible.push_back({i,depth,branch});
-            auto name=wide(row.target.name);
-            SendMessageW(list,LB_ADDSTRING,0,LPARAM(name.c_str()));
-            if (branch && !folds().count({row.kind,row.target.name})) self(self,i,depth+1);
-        }
-    };
-    walk(walk,-1,0);
+    bool branches=flattenRows();
+    for (auto& line:visible) {
+        auto name=wide(data[line.index].target.name);
+        SendMessageW(list,LB_ADDSTRING,0,LPARAM(name.c_str()));
+    }
     if (top>0 && !visible.empty()) SendMessageW(list,LB_SETTOPINDEX,std::min<int>(int(top),int(visible.size()-1)),0);
     SendMessageW(list,WM_SETREDRAW,true,0);
     EnableWindow(get(Expand),branches);EnableWindow(get(Collapse),branches);
     InvalidateRect(list,nullptr,false);
 }
-void View::send(Command cmd,std::vector<std::string> names) {
-    // Selecting a control must not also refocus the master effect on the next idle.
-    if (cmd==Command::selectBoneControl || cmd==Command::selectControl) focusRequested=false;
-    submit({cmd,state.layer,selected,inherit,std::move(names),0,0,activeTrack});
-}
-bool View::constraintPicked(const Row& row) const {
-    return constraintPage() && row.parent>=0 &&
-        std::find(constraints.begin(),constraints.end(),ConstraintKey{row.kind,row.target.name})!=constraints.end();
-}
 void View::constraintButtons() {
     if (!constraintPage() || !state.rig) return;
-    toBind.clear();toUnbind.clear();ikControls.clear();
-    for (auto& key:constraints) {
-        auto& [kind,name]=key;
-        if (kind!=Node::ik && !effectConstraint(kind)) continue;
-        bool bound=state.constraintSlot(kind,name)>=0;
-        (bound?toUnbind:toBind).push_back(key);
-        if (bound && kind==Node::ik) ikControls.push_back(name);
-    }
+    bindingChoices();
     EnableWindow(get(BindControl),!toBind.empty());
     EnableWindow(get(UnbindControl),!toUnbind.empty());
-}
-void View::selectIKControls() {
-    if (ikControls.empty()) return;
-    send(Command::selectControl,ikControls);
-}
-void View::requestConstraints(bool bind,SaBoneMode mode) {
-    Request request{bind?Command::bindConstraints:Command::unbindConstraints,state.layer};
-    request.constraints=bind?toBind:toUnbind;
-    request.boneMode=mode;
-    if (request.constraints.empty()) return;
-    if (bind && std::any_of(toBind.begin(),toBind.end(),[](auto& k){return k.first==Node::ik;}))
-        focusRequested=false;
-    submit(std::move(request));
-}
-void View::requestBoneControls(SaBoneMode mode) {
-    Request req{Command::bindBone,state.layer};
-    req.names=uncontrolledBones;
-    req.boneMode=mode;
-    submit(std::move(req));
-}
-void View::appendActions() {
-    if (actions.empty() || (!currentLane().enabled && !currentLane().clips.empty())) return;
-    group.clear();selectedClip=-2;
-    send(Command::append,actions);
-}
-bool View::canReplace(size_t track,int index) const {
-    auto& lane=state.lanes[track];
-    return index>=0 && index<int(lane.clips.size()) && lane.contains(lane.clips[index].at) &&
-           actions.size()==1 && actions.front()!=lane.clips[index].name;
 }
 void View::rememberPage() {
     pageState().filter=scope;
@@ -723,22 +641,6 @@ void View::fold(int row) {
     if (!folds().erase(key)) folds().insert(key);
     flatten(true);
     SendMessageW(get(List),LB_SETCURSEL,row,0);
-}
-int View::selectedControl() const {
-    if (!bonePage() || selected.size()!=1 || !selected.front().slot.empty()) return 0;
-    for (auto& d:state.binding.boneDrivers) if (d.bone==selected.front().name) return d.layer;
-    return 0;
-}
-std::shared_ptr<const BonePreview> View::previewBone(const BoneEdit& change) {
-    if (selected.size()!=1 || !selected.front().slot.empty()) return {};
-    return BonePreview::begin(state.binding,state.layer,selected.front().name,change);
-}
-void View::editBone(const BoneEdit& change) {
-    if (selected.size()!=1 || !selected.front().slot.empty()) return;
-    Request request{Command::editBone,state.layer,selected};
-    request.boneEdit=previewBone(change);
-    if (!request.boneEdit) return;
-    submit(std::move(request));
 }
 void View::pickSlot(const std::string& name,bool extend) {
     if (name.empty()) { deselect();return; }
