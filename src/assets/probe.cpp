@@ -93,7 +93,9 @@ static Header parse(std::string_view bytes) {
 
 namespace sae {
 fs::path spinePath(std::string name) {
-    std::replace(name.begin(),name.end(),'\\','/');
+    // Windows already accepts both separators. Keep saved binding bytes stable there.
+    if constexpr (fs::path::preferred_separator=='/')
+        std::replace(name.begin(),name.end(),'\\','/');
     return fs::u8path(name);
 }
 

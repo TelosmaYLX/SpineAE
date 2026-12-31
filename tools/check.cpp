@@ -1,7 +1,10 @@
 #include "sae/engine.h"
 #include <nlohmann/json.hpp>
 #include <iostream>
+#include "sae/entrypoint.h"
+#ifdef _WIN32
 #include <windows.h>
+#endif
 
 using namespace sae;
 using Json=nlohmann::json;
@@ -46,18 +49,20 @@ Json inspect(const fs::path& file,bool verify=false,const std::string& skeleton=
 }
 }
 
-int renderFile(int argc,wchar_t** argv);
-int wmain(int argc,wchar_t** argv) {
+int renderFile(int argc,fs::path::value_type** argv);
+int SAE_MAIN {
+#ifdef _WIN32
     SetErrorMode(SEM_FAILCRITICALERRORS | SEM_NOGPFAULTERRORBOX);
     SetConsoleOutputCP(CP_UTF8);
-    if (argc>=2 && std::wstring(argv[1])==L"render") return renderFile(argc,argv);
-    if (argc>=2 && std::wstring(argv[1])==L"--batch") {
+#endif
+    if (argc>=2 && fs::path(argv[1])=="render") return renderFile(argc,argv);
+    if (argc>=2 && fs::path(argv[1])=="--batch") {
         for (std::string path; std::getline(std::cin,path);)
-            std::cout << inspect(fs::u8path(path),argc==3 && std::wstring(argv[2])==L"--verify")
+            std::cout << inspect(fs::u8path(path),argc==3 && fs::path(argv[2])=="--verify")
                 .dump(-1,' ',false,Json::error_handler_t::replace) << std::endl;
         return 0;
     }
-    if ((argc==4 || argc==5) && std::wstring(argv[1])==L"--compare") {
+    if ((argc==4 || argc==5) && fs::path(argv[1])=="--compare") {
         try {
             auto report=compareProject(argv[2],argv[3],argc==5?fs::path(argv[4]).u8string():"");
             std::cout << report.dump() << '\n';
@@ -67,7 +72,7 @@ int wmain(int argc,wchar_t** argv) {
             return 1;
         }
     }
-    if (argc==3 && std::wstring(argv[1])==L"--skeletons") {
+    if (argc==3 && fs::path(argv[1])=="--skeletons") {
         try {
             std::cout << Json(projectSkeletons(argv[2])).dump() << '\n';
             return 0;
@@ -76,7 +81,7 @@ int wmain(int argc,wchar_t** argv) {
             return 1;
         }
     }
-    if (argc==2 || (argc==4 && std::wstring(argv[1])==L"--skeleton")) {
+    if (argc==2 || (argc==4 && fs::path(argv[1])=="--skeleton")) {
         auto report=argc==2?inspect(argv[1]):inspect(argv[3],true,fs::path(argv[2]).u8string());
         std::cout << report.dump(2,' ',false,Json::error_handler_t::replace) << '\n';
         return report.contains("error")?1:0;
