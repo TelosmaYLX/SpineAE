@@ -42,15 +42,17 @@ int SAE_MAIN {
         };
         auto symbol=[&](const char* name){return GetProcAddress(module,name);};
 #else
-        CHECK(argc==3);
+        bool effectFirst=argc==4 && std::string_view(argv[3])=="--effect-first";
+        CHECK(argc==3 || effectFirst);
         [NSApplication sharedApplication];
         auto load=[](const char* path) {
             void* handle=dlopen(path,RTLD_NOW|RTLD_LOCAL);
             if (!handle) throw std::runtime_error(dlerror());
             return handle;
         };
-        auto console=load(argv[1]);
-        auto module=load(argv[2]);
+        auto first=load(argv[effectFirst?2:1]);
+        auto console=effectFirst?load(argv[1]):first;
+        auto module=effectFirst?first:load(argv[2]);
         auto symbol=[&](const char* name){return dlsym(module,name);};
         auto entry=[&](int id,const char*,const char* name) {
             auto fn=dlsym(id==16000?console:module,name);

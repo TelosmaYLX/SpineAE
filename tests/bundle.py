@@ -1,4 +1,5 @@
 """Inspect the signed pair as AE will see it, without importing any build modules."""
+import os
 from pathlib import Path
 import plistlib
 import struct
@@ -55,6 +56,7 @@ def check(package, version, arch):
             if match:
                 assert props[b"eMNA"] == bytes([len(match)]) + match.encode()
         binary = contents / "MacOS" / name
+        assert os.access(binary, os.X_OK), binary
         for path in (binary, core):
             subprocess.run(["xcrun", "lipo", path, "-verify_arch", arch], check=True)
             libs = subprocess.check_output(["xcrun", "otool", "-L", path], text=True)
