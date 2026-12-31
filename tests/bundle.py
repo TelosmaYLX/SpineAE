@@ -33,7 +33,10 @@ def pipls(file):
             yield number, props
 
 
-def check(package, version, arch):
+def check(package, version, arch, version_header):
+    defines = dict(line.split()[1:3] for line in version_header.read_text().splitlines()
+                   if line.startswith("#define SAE_VERSION_NUMBER "))
+    effect_version = struct.pack(">I", int(defines["SAE_VERSION_NUMBER"]))
     core = package / "SpineAE.plugin/Contents/Frameworks/libSpineAECore.dylib"
     code = {"arm64": b"ma64", "x86_64": b"mi64"}[arch]
     for name, kind, entries in (
@@ -54,6 +57,7 @@ def check(package, version, arch):
             assert props[b"kind"] == kind.encode()
             assert props[code] == bytes([len(symbol)]) + symbol.encode()
             if match:
+                assert props[b"eVER"] == effect_version
                 assert props[b"eMNA"] == bytes([len(match)]) + match.encode()
         binary = contents / "MacOS" / name
         assert os.access(binary, os.X_OK), binary
@@ -66,4 +70,4 @@ def check(package, version, arch):
 
 
 if __name__ == "__main__":
-    check(Path(sys.argv[1]), sys.argv[2], sys.argv[3])
+    check(Path(sys.argv[1]), sys.argv[2], sys.argv[3], Path(sys.argv[4]))

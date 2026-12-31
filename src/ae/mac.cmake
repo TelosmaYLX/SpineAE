@@ -18,13 +18,17 @@ function(sae_bundle name type folder rpath)
     set(contents "${bundle}/Contents")
     set(resource "${contents}/Resources/${name}.rsrc")
     set(pipl "${CMAKE_CURRENT_SOURCE_DIR}/${folder}/plugin.r")
+    set(expanded "${CMAKE_CURRENT_BINARY_DIR}/${name}.r")
     configure_file(Info.plist.in "${contents}/Info.plist" @ONLY)
     file(CONFIGURE OUTPUT "${contents}/PkgInfo" CONTENT "${type}FXTC")
-    add_custom_command(OUTPUT "${resource}"
+    # Rez doesn't resolve relative includes like ../shared/pipl.h against the
+    # source file. Expand the same .r and generated headers as the Windows build.
+    add_custom_command(OUTPUT "${resource}" BYPRODUCTS "${expanded}"
         COMMAND "${CMAKE_COMMAND}" -E make_directory "${contents}/Resources"
-        COMMAND "${XCRUN}" --sdk macosx Rez -useDF -arch "${mac_arch}"
-            -i "${AE_SDK}/Headers" -i "${AE_SDK}/Resources" -i "${CMAKE_CURRENT_BINARY_DIR}"
-            -i "${CMAKE_CURRENT_SOURCE_DIR}/${folder}" "${pipl}" -o "${resource}"
+        COMMAND "${XCRUN}" --sdk macosx clang -arch "${mac_arch}" -E -P -x c
+            -I "${AE_SDK}/Headers" -I "${AE_SDK}/Resources" -I "${CMAKE_CURRENT_BINARY_DIR}"
+            "${pipl}" -o "${expanded}"
+        COMMAND "${XCRUN}" --sdk macosx Rez -useDF "${expanded}" -o "${resource}"
         DEPENDS "${pipl}" shared/pipl.h "${CMAKE_CURRENT_BINARY_DIR}/shared/version.h"
             "${AE_SDK}/Resources/AE_General.r" "${AE_SDK}/Headers/AEConfig.h" "${AE_SDK}/Headers/AE_EffectVers.h"
         VERBATIM)

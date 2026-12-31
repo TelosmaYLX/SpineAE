@@ -66,7 +66,7 @@ if(SAE_BUILD_AE)
         target_link_libraries(test_plugin PRIVATE "-framework AppKit")
         add_test(NAME plugin COMMAND test_plugin "$<TARGET_FILE:SpineAEConsole>" "$<TARGET_FILE:SpineAE>")
         add_test(NAME mac_bundle COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/bundle.py"
-                 "${dist}/SpineAE" "${PROJECT_VERSION}" "${mac_arch}")
+                 "${dist}/SpineAE" "${PROJECT_VERSION}" "${mac_arch}" "${CMAKE_BINARY_DIR}/src/ae/shared/version.h")
         add_executable(test_panel panel_mac.mm)
         target_link_libraries(test_panel PRIVATE sae_panel)
         add_test(NAME panel COMMAND test_panel)
