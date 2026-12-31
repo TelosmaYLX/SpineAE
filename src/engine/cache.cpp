@@ -9,15 +9,18 @@
 
 namespace sae {
 namespace {
-std::wstring normPath(const fs::path& p) {
+using PathKey=fs::path::string_type;
+PathKey normPath(const fs::path& p) {
     if (p.empty()) return {};
-    auto s=fs::absolute(p).lexically_normal().wstring();
+    auto s=fs::absolute(p).lexically_normal().native();
+#ifdef _WIN32
     for (auto& c : s) if (c>=L'A' && c<=L'Z') c+=L'a'-L'A';
+#endif
     return s;
 }
 struct NormLinks {
-    std::wstring atlas;
-    std::map<std::string,std::wstring> images;
+    PathKey atlas;
+    std::map<std::string,PathKey> images;
     std::string skeleton;
     bool autoPaired() const { return atlas.empty() && images.empty(); }
     bool operator==(const NormLinks& o) const { return skeleton==o.skeleton && atlas==o.atlas && images==o.images; }
@@ -39,14 +42,14 @@ NormLinks effectiveLinks(const Asset& asset,const std::string& skeleton) {
     return out;
 }
 struct Entry {
-    std::wstring path, requestPath;
+    PathKey path, requestPath;
     NormLinks links;
     bool autoPaired=false;
     uint64_t generation=0;
     std::shared_ptr<Source> source;
 };
 struct FlightKey {
-    std::wstring path;
+    PathKey path;
     NormLinks links;
     uint64_t generation=0;
     bool operator<(const FlightKey& o) const {

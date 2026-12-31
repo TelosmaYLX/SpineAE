@@ -5,7 +5,11 @@
 #include <fstream>
 #include <stdexcept>
 #include <string_view>
+#ifdef _WIN32
 #include <windows.h>
+#else
+#include <sys/stat.h>
+#endif
 
 namespace sae::assets {
 std::string trim(std::string_view v) {
@@ -88,6 +92,15 @@ static Header parse(std::string_view bytes) {
 }
 
 namespace sae {
+fs::path spinePath(std::string name) {
+    std::replace(name.begin(),name.end(),'\\','/');
+    return fs::u8path(name);
+}
+
+std::string extension(const fs::path& path) {
+    return assets::lower(path.extension().u8string());
+}
+
 Header identify(const uint8_t* bytes, size_t size) {
     if (!bytes || size == 0) throw std::runtime_error(sae::tr("骨架为空","Empty skeleton"));
     return assets::parse({reinterpret_cast<const char*>(bytes), size});
@@ -107,6 +120,7 @@ std::vector<fs::path> discover(const fs::path& folder) {
     return files;
 }
 
+#ifdef _WIN32
 template<class Info>
 static uint64_t stampOf(const Info& data) {
     auto time=data.ftLastWriteTime;
@@ -114,9 +128,11 @@ static uint64_t stampOf(const Info& data) {
     uint64_t size=(uint64_t(data.nFileSizeHigh)<<32)|data.nFileSizeLow;
     return stamp^(size*1099511628211ull);
 }
+#endif
 uint64_t fileStamp(const fs::path& file) {
     // A frame validates every sheet in the atlas. Fetch size and mtime in
     // one query per file, following symlinks via filesystem as before.
+#ifdef _WIN32
     WIN32_FILE_ATTRIBUTE_DATA data{};
     if (GetFileAttributesExW(file.c_str(),GetFileExInfoStandard,&data) &&
         !(data.dwFileAttributes&(FILE_ATTRIBUTE_REPARSE_POINT|FILE_ATTRIBUTE_DIRECTORY)))
@@ -126,9 +142,16 @@ uint64_t fileStamp(const fs::path& file) {
     if (ec) return 0;
     auto size = fs::file_size(file, ec);
     return uint64_t(t.time_since_epoch().count()) ^ (ec ? 0 : size * 1099511628211ull);
+#else
+    struct stat data{};
+    if (::stat(file.c_str(),&data)) return 0;
+    auto time=data.st_mtimespec;
+    return (uint64_t(time.tv_sec)*1000000000+time.tv_nsec) ^ (uint64_t(data.st_size)*1099511628211ull);
+#endif
 }
 
 uint64_t Asset::fileRevision() const {
+#ifdef _WIN32
     // AE requests each layer several times per frame. Batch the usual case
     // of many sheets in one folder, without caching timestamps across frames.
     std::map<fs::path,uint64_t> sheets;
@@ -145,11 +168,16 @@ uint64_t Asset::fileRevision() const {
             } while (--left && FindNextFileW(handle,&info));
         }
     }
+    auto lookup=[&](const fs::path& file) {
+        auto it=sheets.find(file);
+        return it==sheets.end()?fileStamp(file):it->second;
+    };
+#else
+    auto lookup=fileStamp;
+#endif
     uint64_t result=0;
     auto mix=[&](const fs::path& file) {
-        auto it=sheets.find(file);
-        auto stamp=it==sheets.end()?fileStamp(file):it->second;
-        result=result*1099511628211ull ^ fs::hash_value(file) ^ stamp;
+        result=result*1099511628211ull ^ fs::hash_value(file) ^ lookup(file);
     };
     mix(path);
     if (!skeleton.empty()) result^=std::hash<std::string>{}(skeleton);
@@ -179,7 +207,7 @@ static fs::path sourcePath(const fs::path& file) {
 
 std::vector<std::string> projectSkeletons(const fs::path& file) {
     auto path=sourcePath(file);
-    if (_wcsicmp(path.extension().c_str(),L".spine")) return {};
+    if (extension(path)!=".spine") return {};
     auto bytes=assets::read(path);
     auto version=assets::projectVersion(path,bytes);
     if (version.empty()) return {};
@@ -190,7 +218,7 @@ Asset loadAsset(const fs::path& file,const AssetLinks& links) {
     Asset asset;
     asset.path=sourcePath(file);
     auto& bytes = asset.bytes;
-    const auto stamp=_wcsicmp(asset.path.extension().c_str(),L".spine")?0:fileStamp(asset.path);
+    const auto stamp=extension(asset.path)==".spine"?fileStamp(asset.path):0;
     bytes = assets::read(asset.path);
     asset.projectVersion=assets::projectVersion(asset.path,bytes);
     if (!asset.projectVersion.empty()) assets::readProject(asset,links);

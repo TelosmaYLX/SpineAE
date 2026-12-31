@@ -56,9 +56,10 @@ Atlas parseAtlas(const fs::path& path) {
                 else if (k=="repeat") page->sampling.repeat=(v.find('x')!=v.npos?1:0)|(v.find('y')!=v.npos?2:0);
                 else if (k=="scale") {
                     auto& scale=page->sampling.scale;
-                    auto end=v.data()+v.size();
-                    auto parsed=std::from_chars(v.data(),end,scale);
-                    if (parsed.ec!=std::errc() || parsed.ptr!=end || !(scale>0) || !std::isfinite(scale))
+                    // Floating-point from_chars isn't available on older Apple libc++.
+                    std::istringstream number(v);
+                    number.imbue(std::locale::classic());
+                    if (!(number>>scale) || !number.eof() || !(scale>0) || !std::isfinite(scale))
                         throw std::runtime_error(sae::tr("图集缩放无效","Invalid atlas scale"));
                 } else if (k=="filter") {
                     auto comma=v.find(',');
@@ -139,7 +140,7 @@ static Atlas chooseAtlas(const fs::path& file, const Dependencies& deps, bool pr
     auto collect=[&](const fs::path& dir,bool shared) {
         for (const auto& entry : fs::directory_iterator(dir,fs::directory_options::skip_permission_denied)) {
             if (!entry.is_regular_file() || entry.path()==file) continue;
-            if (shared && lower(entry.path().extension().u8string())!=".atlas") continue;
+            if (shared && extension(entry.path())!=".atlas") continue;
             auto bytes=read(entry.path(),2048);
             if (!bytes.empty() && atlasHeader(bytes)) paths.push_back(entry.path());
         }
@@ -203,7 +204,7 @@ static Atlas chooseAtlas(const fs::path& file, const Dependencies& deps, bool pr
 }
 
 static fs::path relativeImage(const fs::path& dir, const std::string& name) {
-    auto rel = fs::u8path(name).lexically_normal();
+    auto rel = spinePath(name).lexically_normal();
     if (rel.has_root_path()) return {};
     return (dir / rel).lexically_normal();
 }
@@ -212,7 +213,7 @@ static fs::path looseFile(const fs::path& dir, const std::string& name) {
     auto path = relativeImage(dir,name);
     if (!path.empty()) {
         if (fs::is_regular_file(path)) return path;
-        for (auto ext : {L".png", L".jpg", L".jpeg", L".webp", L".tga", L".tif", L".tiff"}) {
+        for (auto ext : {".png", ".jpg", ".jpeg", ".webp", ".tga", ".tif", ".tiff"}) {
             auto p = fs::path(path).concat(ext);
             if (fs::is_regular_file(p)) return p;
         }
@@ -267,10 +268,11 @@ void loadTextures(Asset& asset,const Dependencies& deps,const AssetLinks& links)
         }
     };
     if (!atlas.pages.empty()) return loadPacked();
-    const auto folder=fs::u8path(deps.folder);
+    const auto folder=spinePath(deps.folder);
     auto images = project?(dir/folder).lexically_normal():relativeImage(dir,deps.folder);
     // A moved project can retain an absolute path to its old image folder.
-    if (project && folder.is_absolute() && !fs::is_directory(images)) {
+    bool external=folder.is_absolute() || (deps.folder.size()>1 && deps.folder[1]==':');
+    if (project && external && !fs::is_directory(images)) {
         auto leaf=images.has_filename()?images.filename():images.parent_path().filename();
         if (!leaf.empty()) images=dir/leaf;
     }
@@ -280,7 +282,7 @@ void loadTextures(Asset& asset,const Dependencies& deps,const AssetLinks& links)
     if (asset.header.binary && links.images.empty() && fs::is_directory(images)) {
         for (const auto& f : fs::recursive_directory_iterator(images,fs::directory_options::skip_permission_denied)) {
             if (!f.is_regular_file()) continue;
-            auto ext = lower(f.path().extension().u8string());
+            auto ext = extension(f.path());
             if (ext==".png" || ext==".jpg" || ext==".jpeg" || ext==".webp" || ext==".tga" || ext==".tif" || ext==".tiff")
                 names.insert(f.path().lexically_relative(images).replace_extension().generic_u8string());
         }

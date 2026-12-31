@@ -6,7 +6,7 @@
 
 namespace sae::assets {
 std::string projectVersion(const fs::path& path,const std::vector<uint8_t>& bytes) {
-    if (_wcsicmp(path.extension().c_str(),L".spine")) return {};
+    if (extension(path)!=".spine") return {};
     // Project files are raw DEFLATE. Only inflate the header during AEIO
     // verification and directory scans. Kryo marks the last ASCII byte.
     uint8_t head[64]{};

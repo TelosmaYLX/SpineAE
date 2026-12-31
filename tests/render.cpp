@@ -1,4 +1,5 @@
 #include "sae/render.h"
+#include "sae/entrypoint.h"
 #include "check.h"
 #include "fixture.h"
 #include "stream_fixture.h"
@@ -714,16 +715,16 @@ static void slotTextureReplacement() {
     }
 }
 
-int wmain(int argc,wchar_t** argv) {
+int SAE_MAIN {
     return runTest([&] {
-        if (argc==3 && std::wstring(argv[1])==L"--blend") return officialBlends(argv[2]);
+        if (argc==3 && fs::path(argv[1])=="--blend") return officialBlends(argv[2]);
         pixels();
         slotTextureReplacement();
         streamed();
         sparseRegions();
         filtering();
         distantTexture();
-        if (argc==3 && std::wstring(argv[1])==L"--ocio") {
+        if (argc==3 && fs::path(argv[1])=="--ocio") {
             colorPrecision(fs::path(argv[2]).u8string());
             return;
         }

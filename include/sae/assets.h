@@ -87,6 +87,9 @@ struct AssetLinks {
     }
 };
 bool isSpineData(const fs::path& file);
+// Paths stored in Spine documents are UTF-8 and may use Windows separators.
+fs::path spinePath(std::string name);
+std::string extension(const fs::path& path);
 // In project order. Exported skeleton files have no project selection.
 std::vector<std::string> projectSkeletons(const fs::path& file);
 struct WorkingSpace {
