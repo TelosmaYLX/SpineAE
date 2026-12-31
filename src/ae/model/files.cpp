@@ -29,7 +29,7 @@ size_t inspectFile(const fs::path& path,const std::vector<Binding>& references,c
         if (!AssetUpdate(b,{},rig).rows.empty())
             throw std::runtime_error(tr("皮肤、烘焙目标或分层不匹配，请单独替换","Skins, bake targets or splits differ. Replace individually."));
         for (auto& [name,duration]:b.durations) {
-            auto action=std::find_if(rig.actions.begin(),rig.actions.end(),[&](auto& item){return item.name==name;});
+            auto action=std::find_if(rig.actions.begin(),rig.actions.end(),[&key=name](auto& item){return item.name==key;});
             if (action==rig.actions.end() || std::abs(action->duration-duration)>1e-5)
                 throw std::runtime_error(tr("动画或时长有变化，请单独更新 ","Animation or duration changed. Update individually  ")+name);
         }

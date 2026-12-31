@@ -197,7 +197,7 @@ struct Cuda::State {
             auto it=i->second;
             auto& t=*it;
             if (t.keys.size()!=count || !t.levels.covers(levels) || !std::equal(begin,begin+count,t.keys.begin())) continue;
-            if ((t.revision!=asset.revision || t.path!=asset.path) &&
+            if ((t.revision!=asset.textureRevision() || t.path!=asset.path) &&
                 !(count==1 && asset.textures[(*begin)[0]].sharesPixels(t.stream))) continue;
             textures.splice(textures.begin(),textures,it);
             return &t;
@@ -214,7 +214,7 @@ struct Cuda::State {
             if (!evict(mem,lock,pinned)) break;
         Residents pending(1);
         auto& entry=pending.front();
-        entry.path=asset.path;entry.revision=asset.revision;
+        entry.path=asset.path;entry.revision=asset.textureRevision();
         entry.keys.assign(begin,begin+count);
         if (count==1) entry.stream=asset.textures[(*begin)[0]].stream;
         entry.levels=levels;

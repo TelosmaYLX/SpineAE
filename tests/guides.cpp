@@ -174,17 +174,17 @@ int main() {
         auto tiny=buildGuides(rig,controlled,v,{1e-7f,0,0,1e-7f,40000,40000},Bones).handles;
         CHECK(tiny[1].axis.x>tiny[1].start.x && tiny[1].axisY.y>tiny[1].start.y);
         auto unbound=buildGuides(rig,binding,v,matrix,Bones);
-        CHECK(unbound.handles[0].shape==Handle::zero && unbound.handles[0].axis.x==221);
-        CHECK(unbound.handles[1].shape==Handle::solid);
+        CHECK(unbound.handles[0].shape==sae::ae::Handle::zero && unbound.handles[0].axis.x==221);
+        CHECK(unbound.handles[1].shape==sae::ae::Handle::solid);
         for (auto group:{&rig.ik,&rig.transform,&rig.path,&rig.physics,&rig.slider}) {
             group->push_back({"test",0,0,{1}});
             auto constrained=buildGuides(rig,binding,v,matrix,Bones);
-            CHECK(constrained.handles[1].shape==Handle::hollow);
-            CHECK(constrained.handles[0].shape==Handle::zero);
+            CHECK(constrained.handles[1].shape==sae::ae::Handle::hollow);
+            CHECK(constrained.handles[0].shape==sae::ae::Handle::zero);
             group->clear();
         }
         rig.bones[1].length=.1f;
-        CHECK(buildGuides(rig,binding,v,matrix,Bones).handles[1].shape==Handle::solid);
+        CHECK(buildGuides(rig,binding,v,matrix,Bones).handles[1].shape==sae::ae::Handle::solid);
         // Reference basis tracks median positive setup length through the layer matrix,
         // falling back to 60 Spine units when all bones are zero-length.
         {

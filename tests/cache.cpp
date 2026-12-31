@@ -3,6 +3,7 @@
 #include "shared/media.h"
 #include <fstream>
 #include "check.h"
+#include <chrono>
 #include <AE_HashSuite.h>
 #include <algorithm>
 #include <map>
@@ -407,10 +408,17 @@ int main() {
         binding.media="actor";
         binding.reference={0,0,16,16};
         binding.parts={{{"slot"}}};
-        auto folder=fs::temp_directory_path()/("sae-split-"+std::to_string(GetCurrentProcessId()));
+        auto folder=fs::temp_directory_path()/("sae-split-"+std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
         CHECK(fs::create_directory(folder));
         binding.file=folder/"actor.json";
-        std::ofstream(binding.file)<<R"({"skeleton":{"spine":"4.2.43"},"bones":[{"name":"root"}]})";
+        std::ofstream(binding.file)<<R"({"skeleton":{"spine":"4.2.43"},"bones":[{"name":"root"}],
+            "slots":[{"name":"shape","bone":"root","attachment":"tile"}],
+            "skins":[{"name":"default","attachments":{"shape":{"tile":{"width":1,"height":1}}}}]})";
+        // A one-pixel uncompressed TGA keeps the file length fixed across edits.
+        auto tile=folder/"tile.tga";
+        uint8_t tga[]{0,0,2,0,0,0,0,0,0,0,0,0,1,0,1,0,24,0,0,0,255};
+        auto save=[&]{std::ofstream(tile,std::ios::binary).write(reinterpret_cast<const char*>(tga),sizeof(tga));};
+        save();
         auto master=cachedBinding(&host,binding.encode());
         CHECK(master==cachedBinding(&host,binding.encode()));
         ae::publishMedia(binding.media,{binding.file,{}});
@@ -423,9 +431,24 @@ int main() {
         std::ofstream(binding.file,std::ios::app)<<" ";
         auto updated=ae::frameSource(*child,.6);
         CHECK(updated!=base);
+        colorFrame.source=updated;
+        auto redPage=converted(linear,Alpha::automatic);
+        CHECK(redPage && redPage==converted(linear,Alpha::automatic));
+        auto stamp=fs::last_write_time(tile);
+        std::swap(tga[18],tga[20]);
+        save();
+        fs::last_write_time(tile,stamp);
+        CHECK(updated->asset().fileRevision()==updated->asset().revision);
         ++binding.generation;
         auto reloaded=ae::frameSource(binding,.6);
-        CHECK(reloaded!=updated);
+        CHECK(reloaded!=updated && ae::boundSource(binding)==reloaded);
+        CHECK(reloaded->asset().revision==updated->asset().revision);
+        CHECK(reloaded->asset().textureRevision()!=updated->asset().textureRevision());
+        colorFrame.source=reloaded;
+        auto bluePage=converted(linear,Alpha::automatic);
+        CHECK(bluePage && bluePage==converted(linear,Alpha::automatic));
+        CHECK(bluePage->textures.at(0).rgba!=redPage->textures.at(0).rgba);
+        CHECK(bluePage->textureRevision()!=redPage->textureRevision());
         auto replacement=folder/"replacement.json";
         fs::copy_file(binding.file,replacement);
         ae::publishMedia(binding.media,{replacement,{}});
@@ -443,6 +466,7 @@ int main() {
         std::ofstream(direct.file,std::ios::app)<<" ";
         CHECK(ae::frameSource(direct,.7)!=directSrc);
         fs::remove(replacement);
+        fs::remove(tile);
         fs::remove(binding.file);
         fs::remove(folder);
         CHECK(receipts==0);

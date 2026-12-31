@@ -6,7 +6,7 @@
 #include <stdexcept>
 
 using namespace sae;
-int renderFile(int argc,wchar_t** argv) {
+int renderFile(int argc,fs::path::value_type** argv) {
     try {
         if (argc<4) throw std::runtime_error("spinecheck render <file> <out.png> [seconds] [action] [width] [height] [AA] [skin] [skeleton]");
         AssetLinks links;

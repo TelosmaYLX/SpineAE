@@ -4,6 +4,7 @@
 namespace sae::ae {
 using FootageSuite=Suite<AEGP_FootageSuite5>;
 fs::path footagePath(SPBasicSuite*,const FootageSuite&,AEGP_ItemH);
+int compareFootagePaths(const fs::path&,const fs::path&);
 inline constexpr char mediaPrefix[]="SpineAE/";
 inline constexpr char solidTag[]="SpineAE solid";
 inline constexpr std::string_view skeletonName="Skeleton",atlasName="Atlas",imagePrefix="Image: ";

@@ -105,6 +105,24 @@ struct Frame {
     std::vector<SaTexturePlacement> placements;
     bool retainPixels() const;
 };
+// SmartFX callback failures (including cancellation) must reach AE unchanged.
+struct CheckoutError { PF_Err code; };
+inline void checkCheckout(PF_Err err) {
+    if (err) throw CheckoutError{err};
+}
+class LayerInputs {
+    PF_ProgPtr ref;
+    PF_SmartRenderExtra& extra;
+    std::vector<int> ids;
+public:
+    std::vector<SlotTexture> replacements;
+    std::vector<PageView> pages;
+    LayerInputs(PF_ProgPtr ref,PF_SmartRenderExtra& extra):ref(ref),extra(extra) {}
+    LayerInputs(const LayerInputs&)=delete;
+    ~LayerInputs();
+    void read(const Frame&,const PF_WorldSuite2*,const PF_GPUDeviceSuite1* gpu=nullptr);
+    PF_EffectWorld* output() const;
+};
 void registerCache(SPBasicSuite*,bool setup);
 void drawCached(SPBasicSuite*,const Frame&,Surface,int x,int y);
 void readProjectMedia(SPBasicSuite*);

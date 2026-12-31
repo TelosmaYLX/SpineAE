@@ -266,6 +266,16 @@ static int validate(SaGetApi get, unsigned version, const char* line) {
         SaError error = {0};
         if (api->create(NULL, &error) || !error.text[0]) result = 3;
         api->destroy(NULL);
+        if (version < 37) {
+            /* The C reader's bounds check must unwind through C into the adapter.
+               A failed import must release its arena before the next successful load. */
+            const uint8_t truncated[] = {1};
+            SaInput input = {truncated, 1, 1, NULL, 0};
+            error.text[0] = 0;
+            SaRuntime* partial = api->create(&input, &error);
+            if (partial || !error.text[0]) result = 12;
+            api->destroy(partial);
+        }
         if (!result) result = sample(api,line);
         if (!result) result = test_uv_maps(api,line);
     }

@@ -5,10 +5,11 @@
 #include <algorithm>
 #include <cmath>
 #include <map>
+#include <thread>
 
 namespace sae::ae::effect {
 namespace {
-DWORD uiThread=0;
+std::thread::id uiThread;
 AEGP_PluginID observer=0;
 
 // Keep all project suite calls on the UI thread, including after undo and relinks.
@@ -436,13 +437,13 @@ void collect(PF_InData& in,Frame& f,bool view,PF_PreRenderExtra* extra=nullptr) 
                 req.rect={0,0,30000,30000};
                 req.field=PF_Field_FRAME;
                 req.channel_mask=PF_ChannelMask_ARGB;
-                req.preserve_rgb_of_zero_alpha=FALSE;
+                req.preserve_rgb_of_zero_alpha=false;
                 PF_CheckoutResult res{};
                 int paramIdx=reader.paramIndex(textureLayerParam(d.slot));
                 int checkoutId=paramIdx;
-                auto err=extra->cb->checkout_layer(in.effect_ref,paramIdx,
-                    checkoutId,&req,in.current_time,in.time_step,in.time_scale,&res);
-                if (!err && res.ref_width>0 && res.ref_height>0) {
+                checkCheckout(extra->cb->checkout_layer(in.effect_ref,paramIdx,
+                    checkoutId,&req,in.current_time,in.time_step,in.time_scale,&res));
+                if (res.ref_width>0 && res.ref_height>0) {
                     bool empty=res.result_rect.left>=res.result_rect.right || res.result_rect.top>=res.result_rect.bottom;
                     f.checkedOut.push_back({slotIdx,checkoutId,float(res.ref_width)*sx,float(res.ref_height)*sy,empty});
                     f.placements.push_back(readPlacement(reader,d.slot,slotIdx,res.ref_width,res.ref_height));
@@ -595,7 +596,7 @@ void poseGuides(PF_InData& in,ViewCache<Guides>& cache,unsigned flags,const std:
 }
 
 void observeProject(SPBasicSuite* basic) {
-    uiThread=GetCurrentThreadId();
+    uiThread=std::this_thread::get_id();
     Suite<AEGP_UtilitySuite6> util(basic,kAEGPUtilitySuite,kAEGPUtilitySuiteVersion6);
     Suite<AEGP_RegisterSuite5> reg(basic,kAEGPRegisterSuite,kAEGPRegisterSuiteVersion5);
     SAE_CHECK(util->AEGP_RegisterWithAEGP(nullptr,"SpineAE",&observer));
@@ -604,7 +605,7 @@ void observeProject(SPBasicSuite* basic) {
 
 void readProjectMedia(SPBasicSuite* basic) {
     // aerender may begin rendering before the first idle callback.
-    if (GetCurrentThreadId()!=uiThread) return;
+    if (std::this_thread::get_id()!=uiThread) return;
     try { refreshMedia(basic,observer,MediaScan::sequence); } catch (...) {}
 }
 
@@ -619,7 +620,7 @@ void preRender(PF_InData& in,PF_PreRenderExtra& extra,bool view) {
         auto request=extra.input->output_request;
         request.rect={0,0,1,1};
         PF_CheckoutResult result{};
-        SAE_CHECK(extra.cb->checkout_layer(in.effect_ref,0,0,&request,in.current_time,in.time_step,in.time_scale,&result));
+        checkCheckout(extra.cb->checkout_layer(in.effect_ref,0,0,&request,in.current_time,in.time_step,in.time_scale,&result));
     }
     auto& out=*extra.output;
     f->result=intersect(f->bounds,extra.input->output_request.rect);
@@ -643,71 +644,78 @@ void preRender(PF_InData& in,PF_PreRenderExtra& extra,bool view) {
     out.delete_pre_render_data_func=[](void* ptr){ delete static_cast<Frame*>(ptr); };
     out.pre_render_data=f.release();
 }
+// SmartFX rejects input checkouts after checkout_output. Keep every successful
+// checkout alive until the CPU draw or synchronous device submission finishes.
+LayerInputs::~LayerInputs() {
+    for (int id:ids) extra.cb->checkin_layer_pixels(ref,id);
+}
+void LayerInputs::read(const Frame& f,const PF_WorldSuite2* worlds,const PF_GPUDeviceSuite1* gpu) {
+    ids.reserve(f.checkedOut.size());
+    replacements.reserve(f.checkedOut.size());
+    pages.reserve(f.checkedOut.size());
+    for (const auto& lc:f.checkedOut) {
+        replacements.push_back({lc.slot,int(pages.size()),std::max(1,int(std::ceil(lc.refWidth))),
+                                std::max(1,int(std::ceil(lc.refHeight)))});
+        auto& page=pages.emplace_back();
+        page.pma=0;
+        page.lockAlpha=true;
+        page.windowed=true;
+        page.refWidth=lc.refWidth;
+        page.refHeight=lc.refHeight;
+        if (lc.empty) continue;
+        PF_EffectWorld* world=nullptr;
+        checkCheckout(extra.cb->checkout_layer_pixels(ref,lc.checkoutId,&world));
+        if (!world) continue;
+        ids.push_back(lc.checkoutId);
+        if (world->width<=0 || world->height<=0) continue;
+        PF_PixelFormat format{};
+        if (gpu) {
+            checkCheckout(worlds->PF_GetPixelFormat(world,&format));
+            if (format!=PF_PixelFormat_GPU_BGRA128)
+                throw std::runtime_error(tr("GPU 替换图层像素格式不支持","Unsupported GPU replacement layer pixel format"));
+            void* data=nullptr;
+            checkCheckout(gpu->GetGPUWorldData(ref,world,&data));
+            if (!data) throw CheckoutError{PF_Err_BAD_CALLBACK_PARAM};
+            page.rgba=static_cast<const unsigned char*>(data);
+            page.format=SA_PIXEL_AE_BGRA32F;
+        } else {
+            if (!world->data) continue;
+            page.rgba=reinterpret_cast<const unsigned char*>(world->data);
+            int bits=extra.input->bitdepth;
+            page.format=bits==32?SA_PIXEL_AE_ARGB32F:bits==16?SA_PIXEL_AE_ARGB16:SA_PIXEL_AE_ARGB8;
+            if (worlds && !worlds->PF_GetPixelFormat(world,&format)) {
+                if (format==PF_PixelFormat_ARGB128) page.format=SA_PIXEL_AE_ARGB32F;
+                else if (format==PF_PixelFormat_ARGB64) page.format=SA_PIXEL_AE_ARGB16;
+                else if (format==PF_PixelFormat_ARGB32) page.format=SA_PIXEL_AE_ARGB8;
+            }
+        }
+        page.width=world->width;
+        page.height=world->height;
+        page.rowBytes=world->rowbytes;
+        page.originX=world->origin_x;
+        page.originY=world->origin_y;
+    }
+}
+PF_EffectWorld* LayerInputs::output() const {
+    PF_EffectWorld* world=nullptr;
+    checkCheckout(extra.cb->checkout_output(ref,&world));
+    return world;
+}
+
 void smartRender(PF_InData& in,PF_SmartRenderExtra& extra) {
     auto& f=*static_cast<Frame*>(extra.input->pre_render_data);
     int bits=extra.input->bitdepth;
     auto format=bits==32?Format::argb32f:bits==16?Format::argb16:Format::argb8;
-    if (f.checkedOut.empty()) {
-        PF_EffectWorld* w=nullptr;
-        SAE_CHECK(extra.cb->checkout_output(in.effect_ref,&w));
-        if (!w || !w->width || !w->height) return;
-        drawCached(in.pica_basicP,f,{w->data,w->width,w->height,w->rowbytes,format},w->origin_x,w->origin_y);
-        return;
+    LayerInputs layers(in.effect_ref,extra);
+    if (!f.checkedOut.empty()) {
+        Suite<PF_WorldSuite2> worlds(in.pica_basicP,kPFWorldSuite,kPFWorldSuiteVersion2,true);
+        layers.read(f,worlds.operator->());
     }
-    // Checkout input layer pixels before checkout_output (AE SmartFX rejects input checkouts after output).
-    Suite<PF_WorldSuite2> worlds(in.pica_basicP,kPFWorldSuite,kPFWorldSuiteVersion2,true);
-    struct Checkins {
-        PF_SmartRenderExtra& extra;
-        PF_ProgPtr ref;
-        std::vector<int> ids;
-        ~Checkins() {
-            for (int id:ids) extra.cb->checkin_layer_pixels(ref,id);
-        }
-    } checkins{extra,in.effect_ref,{}};
-    std::vector<SlotTexture> replacements;
-    std::vector<PageView> external;
-    replacements.reserve(f.checkedOut.size());
-    external.reserve(f.checkedOut.size());
-    for (const auto& lc:f.checkedOut) {
-        PageView pv{};
-        pv.pma=0;
-        pv.lockAlpha=true;
-        pv.windowed=true;
-        pv.refWidth=lc.refWidth;
-        pv.refHeight=lc.refHeight;
-        if (!lc.empty) {
-            PF_EffectWorld* lw=nullptr;
-            auto err=extra.cb->checkout_layer_pixels(in.effect_ref,lc.checkoutId,&lw);
-            if (!err && lw) {
-                checkins.ids.push_back(lc.checkoutId);
-                if (lw->data && lw->width>0 && lw->height>0) {
-                    int pixFmt=bits==32?SA_PIXEL_AE_ARGB32F:bits==16?SA_PIXEL_AE_ARGB16:SA_PIXEL_AE_ARGB8;
-                    if (worlds) {
-                        PF_PixelFormat pf{};
-                        if (!worlds->PF_GetPixelFormat(lw,&pf)) {
-                            if (pf==PF_PixelFormat_ARGB128) pixFmt=SA_PIXEL_AE_ARGB32F;
-                            else if (pf==PF_PixelFormat_ARGB64) pixFmt=SA_PIXEL_AE_ARGB16;
-                            else if (pf==PF_PixelFormat_ARGB32) pixFmt=SA_PIXEL_AE_ARGB8;
-                        }
-                    }
-                    pv.rgba=reinterpret_cast<const unsigned char*>(lw->data);
-                    pv.width=lw->width;
-                    pv.height=lw->height;
-                    pv.rowBytes=lw->rowbytes;
-                    pv.originX=lw->origin_x;
-                    pv.originY=lw->origin_y;
-                    pv.format=pixFmt;
-                }
-            }
-        }
-        int extIdx=int(external.size());
-        external.push_back(pv);
-        replacements.push_back({lc.slot,extIdx,std::max(1,int(std::ceil(lc.refWidth))),std::max(1,int(std::ceil(lc.refHeight)))});
-    }
-    PF_EffectWorld* w=nullptr;
-    SAE_CHECK(extra.cb->checkout_output(in.effect_ref,&w));
+    auto* w=layers.output();
     if (!w || !w->width || !w->height) return;
-    draw(f,{w->data,w->width,w->height,w->rowbytes,format},w->origin_x,w->origin_y,replacements,external);
+    Surface out{w->data,w->width,w->height,w->rowbytes,format};
+    if (layers.pages.empty()) drawCached(in.pica_basicP,f,out,w->origin_x,w->origin_y);
+    else draw(f,out,w->origin_x,w->origin_y,layers.replacements,layers.pages);
 }
 void classic(PF_InData& in,PF_LayerDef& out,bool view) {
     Frame f;

@@ -6,13 +6,16 @@
 namespace sae::ae::project {
 namespace {
 fs::path soundFile(const fs::path& root,const std::string& directory,const std::string& name) {
-    const auto file=fs::u8path(name);
-    for (auto& folder:{root/fs::u8path(directory),root}) {
+    const auto file=spinePath(name);
+    for (auto& folder:{root/spinePath(directory),root}) {
         auto path=(folder/file).lexically_normal();
-        if (!path.is_absolute() || path.root_name().native().size()!=2) continue;
-        auto ext=path.extension().wstring();
-        for (auto format:{L".wav",L".mp3",L".aif",L".aiff",L".m4a"}) {
-            if (!ext.empty() && _wcsicmp(ext.c_str(),format)) continue;
+        if (!path.is_absolute()) continue;
+#ifdef _WIN32
+        if (path.root_name().native().size()!=2) continue; // Exclude UNC sources.
+#endif
+        auto ext=extension(path);
+        for (auto format:{".wav",".mp3",".aif",".aiff",".m4a"}) {
+            if (!ext.empty() && ext!=format) continue;
             auto candidate=ext.empty()?fs::path(path).replace_extension(format):path;
             std::error_code ec;
             if (fs::is_regular_file(candidate,ec)) return candidate;

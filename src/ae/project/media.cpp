@@ -2,7 +2,6 @@
 #include "model/labels.h"
 #include <cmath>
 #include <future>
-#include <objbase.h>
 
 namespace sae::ae::project {
 namespace {
@@ -29,7 +28,7 @@ std::wstring nameOf(const Session& h,AEGP_ItemH item) {
     return takeText(h.basic,name);
 }
 struct PathLess {
-    bool operator()(const fs::path& a,const fs::path& b) const {return _wcsicmp(a.c_str(),b.c_str())<0;}
+    bool operator()(const fs::path& a,const fs::path& b) const {return compareFootagePaths(a,b)<0;}
 };
 struct Library {
     const Session& h;
@@ -74,7 +73,7 @@ struct Library {
     void prepare(const fs::path& file) {
         if (entries.count(file) || pending.count(file)) return;
         auto& foot=pending[file];
-        if (api->AEGP_NewFootage(h.id,unicode(file.wstring()),nullptr,nullptr,
+        if (api->AEGP_NewFootage(h.id,unicode(wide(file.u8string())),nullptr,nullptr,
                 AEGP_InterpretationStyle_NO_DIALOG_GUESS,nullptr,&foot) || !foot)
             throw std::runtime_error(tr("AE 无法导入 ","AE cannot import ")+file.filename().u8string()+tr("，请检查文件格式和内容",". Check the file format and contents."));
     }
@@ -92,8 +91,8 @@ struct Library {
             AEGP_ItemH parent=nullptr;
             if (!h.items->AEGP_GetItemParentFolder(item,&parent) && parent==root) names.insert(nameOf(h,item));
         }
-        auto name=file.stem().wstring();
-        for (int n=2;names.count(name);++n) name=file.stem().wstring()+L" "+std::to_wstring(n);
+        auto base=wide(file.stem().u8string()),name=base;
+        for (int n=2;names.count(name);++n) name=base+L" "+std::to_wstring(n);
         SAE_CHECK(h.items->AEGP_CreateNewFolder(unicode(name),root,&folder));
     }
     AEGP_ItemH add(const fs::path& file,bool proxy=false) {
@@ -137,7 +136,7 @@ std::map<fs::path,A_long> importSounds(const Session& h,const fs::path& skeleton
 }
 
 std::wstring assetTitle(const Binding& b) {
-    auto title=b.file.stem().wstring();
+    auto title=wide(b.file.stem().u8string());
     if (!b.skeleton.empty()) title+=L" ["+wide(b.skeleton)+L"]";
     return title;
 }
@@ -204,10 +203,7 @@ static AEGP_ItemH importMedia(Library& library,const Comp& parent,Binding& b,con
         // Disabled source layers do not invalidate AE's cached frames on Replace Footage.
         SAE_CHECK(h.layers->AEGP_SetLayerFlag(layer,AEGP_LayerFlag_VIDEO_ACTIVE,true));
     }
-    GUID guid{};
-    wchar_t buffer[40]{};
-    if (FAILED(CoCreateGuid(&guid)) || !StringFromGUID2(guid,buffer,40)) throw std::runtime_error(tr("生成素材标识失败","Cannot create asset ID"));
-    b.media=mediaPrefix+utf8(buffer);
+    b.media=mediaPrefix+newAssetId();
     SAE_CHECK(h.items->AEGP_SetItemComment(item,unicode(wide(b.media))));
     publishMedia(b.media,std::move(media));
     return item;
@@ -263,7 +259,7 @@ int importAsset(const Comp& comp,const fs::path& file,std::vector<std::string>* 
     std::optional<Library> library;
     if (link) {
         library.emplace(h);
-        if (!_wcsicmp(path.extension().c_str(),L".json")) {
+        if (extension(path)==".json") {
             try { library->prepare(path); }
             catch (const std::runtime_error&) {
                 // Prefer the skeleton diagnostic if both importers reject this JSON.

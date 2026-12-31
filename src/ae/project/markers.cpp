@@ -105,8 +105,8 @@ void setCues(const MarkerApi& api,AEGP_MarkerValP marker,const Cues& cues) {
     while (count>0) SAE_CHECK(api->AEGP_DeleteIndCuePointParam(marker,--count));
     auto param=[&](const std::wstring& key,const std::wstring& value) {
         SAE_CHECK(api->AEGP_InsertCuePointParam(marker,count));
-        SAE_CHECK(api->AEGP_SetIndCuePointParam(marker,count,unicode(key),A_long(key.size()),
-                                                 unicode(value),A_long(value.size())));
+        auto k=unicode(key),v=unicode(value);
+        SAE_CHECK(api->AEGP_SetIndCuePointParam(marker,count,k,k.size(),v,v.size()));
         ++count;
     };
     std::wstring comment;
@@ -120,9 +120,9 @@ void setCues(const MarkerApi& api,AEGP_MarkerValP marker,const Cues& cues) {
         param(prefix+L"track",cue.track);
         for (auto& [key,value]:cue.fields) param(prefix+key,value);
     }
-    auto name=cueTag(cues);
-    SAE_CHECK(api->AEGP_SetMarkerString(marker,AEGP_MarkerString_CUE_POINT_NAME,unicode(name),A_long(name.size())));
-    SAE_CHECK(api->AEGP_SetMarkerString(marker,AEGP_MarkerString_COMMENT,unicode(comment),A_long(comment.size())));
+    auto name=unicode(cueTag(cues)),text=unicode(comment);
+    SAE_CHECK(api->AEGP_SetMarkerString(marker,AEGP_MarkerString_CUE_POINT_NAME,name,name.size()));
+    SAE_CHECK(api->AEGP_SetMarkerString(marker,AEGP_MarkerString_COMMENT,text,text.size()));
 }
 
 using Names=std::set<std::wstring>;

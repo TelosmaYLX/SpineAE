@@ -94,10 +94,26 @@ for file in files:
         start = text.index('if (!SP_EMPTY_ANIMATION) {')
         text = text[:start] + text[text.index('}', start)+1:]
     if name == 'VertexAttachment.c' and version == '36':
-        text = patch(text, 'static int nextID = 0;', '#include <intrin.h>\nstatic volatile long nextID = 0;')
-        text = patch(text, 'nextID++', '_InterlockedExchangeAdd(&nextID, 1)')
+        # Parallel 3.6 imports must not race on the shared vertex ID.
+        text = patch(text, 'static int nextID = 0;', """
+#ifdef _MSC_VER
+#include <intrin.h>
+static volatile long nextID = 0;
+#define SAE_NEXT_ID() _InterlockedExchangeAdd(&nextID, 1)
+#else
+#include <stdatomic.h>
+static atomic_int nextID = 0;
+#define SAE_NEXT_ID() atomic_fetch_add(&nextID, 1)
+#endif""")
+        text = patch(text, 'nextID++', 'SAE_NEXT_ID()')
     if name == 'Json.c':
-        text = patch(text, 'static const char* ep;', 'static __declspec(thread) const char* ep;')
+        # Keep the parser error cursor local to each 3.5/3.6 import thread.
+        text = patch(text, 'static const char* ep;', """
+#ifdef _MSC_VER
+static __declspec(thread) const char* ep;
+#else
+static _Thread_local const char* ep;
+#endif""")
     if name == 'BoneData.h':
         text = patch(text, 'float length;', 'float length; unsigned int rgba;')
     if name == 'PathAttachment.h':

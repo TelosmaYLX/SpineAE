@@ -7,9 +7,6 @@
 #include <cmath>
 
 namespace sae::ae::panel {
-int View::rowCount(size_t before) const {
-    return int(std::count(openTracks.begin(),openTracks.begin()+before,true));
-}
 RECT View::strip(size_t track) const {
     RECT r{};GetClientRect(root,&r);
     int top=timelineTop+px(23)+ruler+rowCount(track)*laneHeight;
@@ -100,8 +97,6 @@ void View::panTo(int x) {
     else viewport.moveTo(initialView.left+delta);
     invalidateTimeline();
 }
-double View::visibleStart() const { return viewport.start(currentLane()); }
-double View::visibleEnd() const { return viewport.end(currentLane()); }
 int View::timeX(double at) const {
     auto r=strip();
     return r.left+viewport.offset(currentLane(),at,r.right-r.left);
@@ -118,71 +113,6 @@ void View::revealClip(int index) {
     hideClipTip();
     viewport.moveTo((at-lane.start)/(lane.end-lane.start)-viewport.span*.15);
 }
-int View::clipAt(int x,size_t track,int tolerance) const {
-    auto& lane=state.lanes[track];
-    for (int i=int(lane.clips.size())-1;i>=0;--i) {
-        auto& c=lane.clips[i];
-        if (c.at>=visibleEnd() || x<timeX(c.at)-tolerance) continue;
-        return !c.range.length || x<timeX(c.at+c.range.length)?i:-1;
-    }
-    return -1;
-}
-double View::shownEnd(size_t track,int index) const {
-    auto& clips=shownClips(track);
-    auto& clip=clips[index];
-    if (dragState.kind==Gesture::trim && dragState.valid && track==activeTrack && moving==index) return preview;
-    if (clip.range.length>0) return clip.at+clip.range.length;
-    if (index+1==int(clips.size())) return state.lanes[track].end;
-    // Without a fixed length the outgoing pose continues through the incoming mix.
-    auto& next=clips[index+1];
-    double end=next.at+shownMix(track,index+1);
-    if (next.range.length>0) end=std::min(end,next.at+next.range.length);
-    if (index+2<int(clips.size())) end=std::min(end,clips[index+2].at);
-    return std::min(end,state.lanes[track].end);
-}
-int View::endX(size_t track,int index) const {
-    double end=shownEnd(track,index);
-    return inView(end)?timeX(end):-1;
-}
-int View::tail(int x,size_t track) const {
-    auto& clips=shownClips(track);
-    int nearest=-1,distance=px(6)+1;
-    for (int i=0;i<int(clips.size());++i) {
-        auto at=clips[i].at;
-        // The shared boundary moves the next clip. Just inside it trims the previous one.
-        if (inView(at) && std::abs(timeX(at)-x)<=px(1)) return -1;
-        int edge=endX(track,i);
-        if (edge<0 || !state.lanes[track].contains(at) || x>edge+px(3)) continue;
-        if (i+1<int(clips.size()) && x>=timeX(clips[i+1].at) && edge<=timeX(clips[i+1].at)) continue;
-        int d=std::abs(edge-x);
-        if (d<distance && x>=(timeX(at)+edge+1)/2) {nearest=i;distance=d;}
-    }
-    return nearest;
-}
-int View::head(int x,size_t track) const {
-    auto& clips=shownClips(track);
-    int nearest=-1,distance=px(5)+1;
-    for (int i=0;i<int(clips.size());++i) {
-        auto at=clips[i].at;
-        if (!inView(at) || !state.lanes[track].contains(at)) continue;
-        int left=timeX(at),right=timeX(shownEnd(track,i));
-        if (x<left-px(2) || x>left+px(5) || x>=(left+right)/2) continue;
-        int d=std::abs(left-x);
-        if (d<distance) { nearest=i; distance=d; }
-    }
-    return nearest;
-}
-double View::cycle(size_t track,int index) const {
-    auto& lane=state.lanes[track];
-    if (!state.rig || !lane.uniform || index<0 || !lane.rate) return 0;
-    auto& clips=shownClips(track);
-    if (index>=int(clips.size())) return 0;
-    double effRate=std::abs(lane.rate*clips[index].range.rate);
-    if (!effRate) return 0;
-    for (auto& a:state.rig->actions) if (a.name==clips[index].name)
-        return actionPeriod(a.duration)*100/effRate;
-    return 0;
-}
 int View::reorderTarget() const {
     int over=clipAt(pointer.x,activeTrack);
     if (over<0 || over==moving) return -1;
@@ -194,23 +124,6 @@ int View::reorderTarget() const {
     int depth=over<moving?right-pointer.x:pointer.x-left;
     return depth>=std::min(px(8),(right-left)/4)?over:-1;
 }
-double View::scrubTime(int x,bool snap) const {
-    auto t=timeAt(x);
-    if (!snap) return t;
-    int nearest=px(8)+1;
-    auto align=[&](double at) {
-        if (!inView(at) || !currentLane().contains(at)) return;
-        int d=std::abs(timeX(at)-x);
-        if (d<nearest) {nearest=d;t=at;}
-    };
-    align(currentLane().start);
-    for (size_t n=0;n<openTracks.size();++n) if (openTracks[n] && state.lanes[n].enabled)
-        for (auto& clip:state.lanes[n].clips) {
-            align(clip.at);
-            if (clip.range.length>0) align(state.lanes[n].snap(clip.at+clip.range.length));
-        }
-    return t;
-}
 void View::scrubTo(int x,bool snap,bool force) {
     auto r=strip();
     double at=scrubTime(std::clamp<int>(x,r.left,r.right),snap);
@@ -220,19 +133,6 @@ void View::scrubTo(int x,bool snap,bool force) {
     RECT label{0,timelineTop,toolLeft,r.top-ruler};
     InvalidateRect(root,&label,false);
     submit({Command::seek,state.layer,{},{},{},at});
-}
-void View::chooseTrack(size_t n) {
-    if (n==activeTrack) return;
-    pendingGroup.reset();group.clear();activeTrack=n;selectedClip=-2;clipFocus=false;
-    status.clear();buttons();
-}
-int View::clipIndex() const {
-    auto& lane=currentLane();
-    if (selectedClip==-2) {
-        int index=lane.current();
-        return index<0 && lane.clips.size()==1 && lane.enabled?0:index;
-    }
-    return selectedClip<int(lane.clips.size())?selectedClip:-1;
 }
 void View::showCycles() {
     auto field=get(Cycles);
@@ -264,26 +164,6 @@ void View::showCycles() {
     }
     if (enabled && value.empty()) value=L"—";
     if (windowText(field)!=value) SetWindowTextW(field,value.c_str());
-}
-bool View::canMix(size_t track,int index) const {
-    if (index!=0) return index>0;
-    return track?state.lanes[track].keyedStart:loopTransition(shownClips(track),state.period)>=0;
-}
-double View::shownMix(size_t track,int index) const {
-    auto& clips=shownClips(track);
-    auto& clip=clips[index];
-    if (!track && !index) return std::max(0.,loopTransition(clips,state.period));
-    auto prior=index?&clips[index-1]:nullptr;
-    auto duration=[&](const Switch& current,const Switch* previous) {
-        return current.transition(0,previous,track!=0,state.lanes[track].frame).duration;
-    };
-    if (dragState.kind==Gesture::trim && dragState.valid && track==activeTrack && (moving==index || moving==index-1)) {
-        auto trimmed=clips[moving];
-        trimmed.natural=false;
-        trimmed.range.length=preview-trimmed.at;
-        return moving==index?duration(trimmed,prior):duration(clip,&trimmed);
-    }
-    return duration(clip,prior);
 }
 void View::showMix() {
     if (GetFocus()==get(MixEdit)) return;

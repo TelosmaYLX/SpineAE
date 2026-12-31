@@ -6,6 +6,7 @@ import os
 import shutil
 import subprocess
 import uuid
+import time
 import hashlib
 import winreg
 
@@ -122,7 +123,7 @@ def check_shaft(free,adaptive,travel):
     print(f"Adaptive shaft: rise {bend}px, peak second difference {kink}px at {step}px")
 
 
-def smoke(folder, out, scene):
+def smoke(run_driver, out, scene):
     from PIL import Image
     if out.resolve()!=out or out.parent!=BUILD/"reports":
         raise ValueError("Invalid QA output")
@@ -132,7 +133,7 @@ def smoke(folder, out, scene):
         shutil.copyfile(ROOT/"tests/projects/images/tile.png",out/"multi/images/tile.png")
         for name in ("check.aep","multi.aep","multi_before.png","multi_switched.png","multi_undo.png","multi_open.png","multi_reordered.png"):
             (out/name).unlink(missing_ok=True)
-        run_driver(folder,out,scene)
+        run_driver(out,scene)
         def frame(name):
             with Image.open(out/f"multi_{name}.png") as im:
                 return im.convert("RGBA")
@@ -148,6 +149,10 @@ def smoke(folder, out, scene):
             if frame(name).tobytes()!=before.tobytes():
                 raise RuntimeError(f"Project rendering changed after {name}")
         return
+    if scene=="control-clicks":
+        if not Path(os.getenv("SAE_QA_ASSET","")).is_file():
+            raise ValueError("Set SAE_QA_ASSET to a skeleton with two active bones")
+        return run_driver(out,scene)
     if scene=="playback":
         import statistics
         if not Path(os.getenv("SAE_QA_ASSET","")).is_file():
@@ -160,7 +165,7 @@ def smoke(folder, out, scene):
             raise ValueError("Set SAE_QA_FPS between 1 and 99")
         if not 2<=count<=360:
             raise ValueError("Set SAE_QA_FRAMES between 2 and 360")
-        run_driver(folder,out,scene)
+        run_driver(out,scene)
         rows=[line.split() for line in (out/"playback.tsv").read_text().splitlines()]
         if len(rows)!=count:
             raise RuntimeError("Incomplete playback")
@@ -170,7 +175,7 @@ def smoke(folder, out, scene):
         if (out/"reopened.tsv").read_text().split()[2]!=rows[0][2]:
             raise RuntimeError("First frame changed after reopening")
         if os.getenv("SAE_QA_COLD")=="1":
-            run_driver(folder,out,"playback-open")
+            run_driver(out,"playback-open")
             cold=[line.split() for line in (out/"cold.tsv").read_text().splitlines()]
             if [r[2] for r in cold]!=[r[2] for r in rows]:
                 raise RuntimeError("Playback changed after a cold open")
@@ -203,7 +208,7 @@ def smoke(folder, out, scene):
         rig["events"]["missing"]={"audio":"not-present.wav"}
         rig["animations"]["unavailable"]={"events":[{"time":.1,"name":"tap"},{"time":.5,"name":"missing"}]}
         (out/"rig.json").write_text(json.dumps(rig,ensure_ascii=False),encoding="utf8")
-        run_driver(folder,out,scene)
+        run_driver(out,scene)
         return
     if scene in ("textures","placement","placement32"):
         import json
@@ -251,7 +256,7 @@ def smoke(folder, out, scene):
                 (out/(name+".png")).unlink(missing_ok=True)
             (out/"placement.aep").unlink(missing_ok=True)
             (out/"demo.aep").unlink(missing_ok=True)
-            run_driver(folder,out,scene)
+            run_driver(out,scene)
             def red_pixels(name):
                 with Image.open(out/(name+".png")) as im:
                     rgba=im.convert("RGBA")
@@ -275,7 +280,7 @@ def smoke(folder, out, scene):
         for n in names+["bpc16_cpu","bpc32_cpu"]:
             (out/(n+".png")).unlink(missing_ok=True)
         (out/"textures.aep").unlink(missing_ok=True)
-        run_driver(folder,out,scene)
+        run_driver(out,scene)
         def load(n):
             with Image.open(out/(n+".png")) as im:
                 if im.size!=(640,360):
@@ -351,7 +356,7 @@ def smoke(folder, out, scene):
             (directory/"rig.json").write_text(json.dumps(rig),encoding="utf8")
         for n in [301,303]:
             (out/f"color{n}.png").unlink(missing_ok=True)
-        run_driver(folder,out,scene)
+        run_driver(out,scene)
         comparisons=[]
         for n in [301,303]:
             with Image.open(out/f"color{n}.png") as image:
@@ -374,7 +379,7 @@ def smoke(folder, out, scene):
             Image.new("RGBA",page.size,(255,0,255,255)).save(out/"replacement.png")
         original.rename(hidden)
         try:
-            run_driver(folder,out,scene)
+            run_driver(out,scene)
             with Image.open(out/"original.png") as a, Image.open(out/"collected.png") as b:
                 if not a.getbbox() or a.convert("RGBA").tobytes()!=b.convert("RGBA").tobytes():
                     raise ValueError("Native collected render differs")
@@ -391,7 +396,7 @@ def smoke(folder, out, scene):
         base=out.with_name(out.name.removesuffix("-open"))
         with relocated(base,out):
             (out/"opened.png").unlink(missing_ok=True)
-            run_driver(folder,out,scene)
+            run_driver(out,scene)
             with Image.open(base/"saved.png") as a, Image.open(out/"opened.png") as b:
                 if a.convert("RGBA").tobytes()!=b.convert("RGBA").tobytes():
                     raise ValueError("Reopened project image differs")
@@ -445,7 +450,7 @@ def smoke(folder, out, scene):
         image.unlink(missing_ok=True)
         for name in ("names","paths","phase","repeat","wrap","again"):
             (out/(name+".png")).unlink(missing_ok=True)
-        run_driver(folder,out,scene)
+        run_driver(out,scene)
         def pixels(name):
             with Image.open(out/(name+".png")) as frame:
                 return frame.convert("RGBA").tobytes()
@@ -521,7 +526,7 @@ def smoke(folder, out, scene):
             (out/f"constraint{i}.png").unlink(missing_ok=True)
         failed=out/"missing-source.png"
         failed.unlink(missing_ok=True)
-        run_driver(folder,out,scene)
+        run_driver(out,scene)
         with Image.open(failed) as frame:
             if frame.convert("RGBA").getchannel("A").getbbox():
                 raise RuntimeError("Missing skeleton rendered nontransparent pixels")
@@ -548,7 +553,7 @@ def smoke(folder, out, scene):
         (points/"all.json").write_text(json.dumps(rig),encoding="utf8")
         for i in [*range(160,177),"Moving","Held","Cancel"]:
             (out/f"ctrl{i}.png").unlink(missing_ok=True)
-        run_driver(folder,out,scene)
+        run_driver(out,scene)
         def capture(i):
             with Image.open(out/f"ctrl{i}.png") as f:
                 if not f.convert("RGB").getbbox():
@@ -597,7 +602,7 @@ def smoke(folder, out, scene):
         for view in ("base","flipx","flipy","rot45"):
             for backend in ("cpu","gpu"):
                 (out/f"t_{view}_{backend}.png").unlink(missing_ok=True)
-    run_driver(folder,out,scene)
+    run_driver(out,scene)
     if scene=="direct":
         def frame(name):
             with Image.open(out/name) as im:
@@ -673,49 +678,89 @@ def smoke(folder, out, scene):
         print("Image checks",len(check_frames(out)))
 
 
-def run_driver(folder,out,scene):
-    token = uuid.uuid4().hex
-    env = dict(os.environ, SAE_QA_TOKEN=token, SAE_QA_OUT=str(out), SAE_SAMPLES=str(ROOT/"SpineSampleProject"),
-               SAE_QA_SCENE=scene)
-    receipt = out/"trace.txt"
-    receipt.unlink(missing_ok=True)
-    for name in ("empty", "walk", "cycle", "cleared", "run", "split", "whole", "linked", "combined", "guides", "without",
-                 "white8", "white16", "white32", "cpu8", "cpu16", "cpu32",
-                 "saved", "physics", "physcpu", "follow", "skin", "particles", "plain",
-                 "beforeOpen", "afterOpen", "duplicate", "whole8", "split8", "wholeCPU", "splitCPU", "part1", "part2", "part3", "part4"):
-        (out/(name+".png")).unlink(missing_ok=True)
-    with (out/"ae.log").open("wb") as log:
-        process = start(folder, [], env, log)
-        print("PID", process.pid, flush=True)
-        (out/"pid").write_text(str(process.pid))
+class HostSession:
+    """Send the next scene only after the previous project closed and its checks passed."""
+    def __init__(self, folder):
+        self.folder = folder
+        self.process = None
+        self.token = uuid.uuid4().hex
+        self.request = BUILD/"reports"/(self.token+".next")
+
+    def send(self, message):
+        temp = self.request.with_suffix(".tmp")
+        temp.write_text(message, encoding="utf8")
+        temp.replace(self.request)
+
+    def close(self):
+        if not self.process:
+            return
         try:
-            code = process.wait(timeout=210 if scene=="all" else 150)
-        except subprocess.TimeoutExpired:
-            # Only this private QA instance owns the staged test binaries.
-            process.kill()
-            process.wait()
-            raise
-    print("AE", code, flush=True)
-    if not receipt.is_file():
-        raise RuntimeError("No receipt")
-    data = receipt.read_text(encoding="utf-8-sig")
-    print(data, flush=True)
-    if "PASS" not in data or (scene not in ("open","collected","playback-open") and "播放速度" not in data and "Playback Speed" not in data) or code != 0:
-        raise RuntimeError("Smoke test failed")
-    if env.get("SAE_QA_OPENCL")=="1" and scene not in ("open","collected","playback-open") and "Mercury OpenCL" not in data:
-        raise RuntimeError("Expected Mercury OpenCL")
+            if self.process.poll() is None:
+                self.send("quit")
+            code = self.process.wait(timeout=25)
+            print("AE", code, flush=True)
+            if code:
+                raise RuntimeError(f"AE exited with code {code}")
+        finally:
+            if self.process.poll() is None:
+                self.process.kill()
+                self.process.wait()
+            self.request.unlink(missing_ok=True)
+            self.process = None
+
+    def run(self, out, scene):
+        if scene=="playback-open":
+            self.close()  # A cold reopen measures startup with a fresh AE process.
+        receipt = out/"trace.txt"
+        receipt.unlink(missing_ok=True)
+        for name in ("empty", "walk", "cycle", "cleared", "run", "split", "whole", "linked", "combined", "guides", "without",
+                     "white8", "white16", "white32", "cpu8", "cpu16", "cpu32",
+                     "saved", "physics", "physcpu", "follow", "skin", "particles", "plain",
+                     "beforeOpen", "afterOpen", "duplicate", "whole8", "split8", "wholeCPU", "splitCPU", "part1", "part2", "part3", "part4"):
+            (out/(name+".png")).unlink(missing_ok=True)
+        if self.process is None:
+            env = dict(os.environ, SAE_QA_TOKEN=self.token, SAE_QA_OUT=str(out),
+                       SAE_SAMPLES=str(ROOT/"SpineSampleProject"), SAE_QA_SCENE=scene,
+                       SAE_QA_NEXT=str(self.request))
+            with (out/"ae.log").open("wb") as log:
+                self.process = start(self.folder, [], env, log)
+        else:
+            self.send(scene+"\n"+out.name)
+        print(scene, "PID", self.process.pid, flush=True)
+        (out/"pid").write_text(str(self.process.pid))
+        timeout = 210 if scene=="all" else 150
+        deadline = time.monotonic()+timeout
+        while self.process.poll() is None:
+            if receipt.is_file() and receipt.read_bytes().splitlines()[-1:]==[b"READY"]:
+                break
+            if time.monotonic()>=deadline:
+                raise subprocess.TimeoutExpired(scene,timeout)
+            time.sleep(.1)
+        if not receipt.is_file():
+            raise RuntimeError("No receipt")
+        data = receipt.read_text(encoding="utf-8-sig")
+        print(data, flush=True)
+        if "PASS" not in data or (scene not in ("open","collected","playback-open") and "播放速度" not in data and "Playback Speed" not in data) or "READY" not in data or "ERROR " in data:
+            raise RuntimeError("Smoke test failed")
+        if os.getenv("SAE_QA_OPENCL")=="1" and scene not in ("open","collected","playback-open") and "Mercury OpenCL" not in data:
+            raise RuntimeError("Expected Mercury OpenCL")
 
 
 if __name__ == "__main__":
     p = argparse.ArgumentParser()
     p.add_argument("year", type=int, choices=range(2019, 2028))
     p.add_argument("action", choices=["copy", "clean", "smoke"])
-    p.add_argument("--scene",choices=["all","audio","color","constraints","controllers","native","collected","direct","multi","points","open","standalone","arrange","motion","update","layers","transform","playback","textures","placement","placement32"],default="all")
+    p.add_argument("--scene",nargs="+",choices=["all","audio","color","constraints","controllers","control-clicks","native","collected","direct","multi","points","open","standalone","arrange","motion","update","layers","transform","playback","textures","placement","placement32"],default=["all"])
     p.add_argument("--adobe", type=Path)
     a = p.parse_args()
     host = private(a.year, a.adobe, a.action == "clean")
     if a.action == "smoke":
-        out = BUILD/"reports"/(f"ae{a.year}"+("-"+a.scene if a.scene!="all" else ""))
-        out.mkdir(parents=True, exist_ok=True)
         deploy(host, driver=True)
-        smoke(host, out, a.scene)
+        session = HostSession(host)
+        try:
+            for scene in a.scene:
+                out = BUILD/"reports"/(f"ae{a.year}"+("-"+scene if scene!="all" else ""))
+                out.mkdir(parents=True, exist_ok=True)
+                smoke(session.run, out, scene)
+        finally:
+            session.close()

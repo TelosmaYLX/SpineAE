@@ -139,7 +139,7 @@ std::optional<AEGP_GUID> keyFor(SPBasicSuite* basic,const Frame& f,const Timelin
     auto& path=f.source->asset().path.native();
     uint64_t keyRev=(f.textures().revision^f.generation)*1099511628211ull^
                     (physics?timeline.revision():timeline.baseRevision());
-    if (hash->AEGP_CreateHashFromPtr(path.size()*sizeof(wchar_t),path.data(),&key) ||
+    if (hash->AEGP_CreateHashFromPtr(path.size()*sizeof(fs::path::value_type),path.data(),&key) ||
         hash->AEGP_HashMixInPtr(sizeof(keyRev),&keyRev,&key) ||
         hash->AEGP_HashMixInPtr(state.size()*sizeof(double),state.data(),&key)) return {};
     if (!f.placements.empty() &&
@@ -291,7 +291,7 @@ std::optional<AEGP_GUID> imageKey(SPBasicSuite* basic,const Frame& f,const Geome
     uint64_t tag[]{0x53414542414e44ull,asset.revision,f.generation};
     AEGP_GUID key{};
     if (hash->AEGP_CreateHashFromPtr(sizeof(tag),tag,&key) ||
-        (!path.empty() && hash->AEGP_HashMixInPtr(path.size()*sizeof(wchar_t),path.data(),&key))) return {};
+        (!path.empty() && hash->AEGP_HashMixInPtr(path.size()*sizeof(fs::path::value_type),path.data(),&key))) return {};
     if (o.sliced()) {
         const auto& b=f.coverage;
         Bounds area{std::floor(b.left),std::floor(b.top),std::ceil(b.right),std::ceil(b.bottom)};
@@ -366,7 +366,7 @@ void prepareTextures(SPBasicSuite* basic,Frame& frame,const WorkingSpace& color)
     asset.warmTextures(color,original?Alpha::automatic:alpha);
     if (original) return;
     // Alpha interpretation precedes color conversion. Alpha itself never goes through an ICC curve.
-    uint64_t revision=((asset.revision^profile)*1099511628211ull^uint64_t(alpha))*1099511628211ull;
+    uint64_t revision=((asset.textureRevision()^profile)*1099511628211ull^uint64_t(alpha))*1099511628211ull;
     auto build=[&]{return std::make_shared<Asset>(workingTextures(asset,color,alpha,revision));};
     Hash hash(basic,kAEGPHashSuite,kAEGPHashSuiteVersion1,true);
     AEGP_GUID key{};

@@ -1,5 +1,5 @@
 #pragma once
-// Included by pixel.h in the CPU, CUDA and OpenCL builds. All inputs and outputs are PMA.
+// Included by pixel.h on all backends. All inputs and outputs are PMA.
 // Special modes work on straight RGB as in the upstream render/blend.inc shader.
 SAE_INLINE float low(Color c) { return fminf(c.r,fminf(c.g,c.b)); }
 SAE_INLINE float high(Color c) { return fmaxf(c.r,fmaxf(c.g,c.b)); }
@@ -28,7 +28,7 @@ SAE_INLINE float channel(float d,float s,int mode,float amount) {
     case SA_COLOR_BURN: return burn(d,1-(1-s)*amount);
     case SA_COLOR_DODGE: return dodge(d,s*amount);
     case SA_OVERLAY: return hardLight(s,d);
-    case SA_SOFT_LIGHT: return d+(2*s-1)*(s<.5f?d*(1-d):sqrtf(fmaxf(0,d))-d);
+    case SA_SOFT_LIGHT: return d+(2*s-1)*(s<.5f?d*(1-d):sqrtf(fmaxf(0.f,d))-d);
     case SA_HARD_LIGHT: return hardLight(d,s);
     case SA_VIVID_LIGHT: return shift<0?burn(d,1+shift):dodge(d,shift);
     case SA_LINEAR_LIGHT: return saturate(d+shift);
@@ -64,7 +64,10 @@ SAE_BLEND_FN Color backdrop(Color dst,Color src,int mode,float amount,bool spill
     // Additive RGB may exceed alpha. Count it as coverage when unpremultiplying.
     float sa=fmaxf(high(src),src.a),da=fmaxf(high(dst),dst.a);
     if (sa<=0) return dst;
-    if (da<=0) return spill?rgba(src.r,src.g,src.b,sa):dst;
+    if (da<=0) {
+        if (spill) return rgba(src.r,src.g,src.b,sa);
+        return dst;
+    }
     Color rgb=straightBlend(scale(dst,1/da),scale(src,1/sa),mode,amount);
     Color out=plus(scale(dst,1-sa),scale(rgb,sa*da));
     if (spill) out=plus(out,scale(src,1-da));

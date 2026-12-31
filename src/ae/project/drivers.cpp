@@ -113,7 +113,8 @@ size_t changeConstraints(Instance& fx,const std::vector<ConstraintKey>& keys,boo
     std::vector<int> targets;
     std::vector<PathBind> pathBinds;
     for (auto& key:keys) {
-        auto& [kind,name]=key;
+        auto kind=key.first;
+        const auto& name=key.second;
         if (kind!=Node::ik && !effectConstraint(kind)) continue;
         auto change=[&](auto& list,size_t limit,auto append) {
             auto it=std::find_if(list.begin(),list.end(),[&](auto& d){return d.constraint==name;});
@@ -389,7 +390,9 @@ void editBone(Instance& fx,const std::string& name,const BoneEdit& change,bool c
         // The user can insert a parent or detach the control. Convert vectors, not points.
         A_Time at{};
         SAE_CHECK(h.layers->AEGP_GetLayerCurrentTime(fx.layer,AEGP_LTimeMode_CompTime,&at));
-        auto [u,v,origin]=parentSpace(h,fx.layer,parent,at);
+        auto space=parentSpace(h,fx.layer,parent,at);
+        auto& u=space.u;
+        auto& v=space.v;
         if (edit.grip==Grip::move && (h.flags(layer)&AEGP_LayerFlag_LAYER_IS_3D))
             dz=u.z*(edit.to.x-edit.from.x)+v.z*(edit.to.y-edit.from.y);
         if (edit.grip==Grip::rotate) {

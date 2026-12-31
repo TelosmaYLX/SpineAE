@@ -1,10 +1,9 @@
 #include "sae/language.h"
 #include "internal.h"
+#include "image_io.h"
 #include <webp/decode.h>
 #include <cstring>
-#include <windows.h>
-#include <wincodec.h>
-#include <wrl/client.h>
+#include <climits>
 #include <algorithm>
 #include <array>
 #include <charconv>
@@ -17,7 +16,14 @@
 #include <thread>
 
 namespace sae {
-using Microsoft::WRL::ComPtr;
+void assets::setDimensions(Texture& t,size_t width,size_t height,int channelBytes) {
+    if (!width || !height || width>UINT_MAX/(4*channelBytes)/height)
+        throw std::runtime_error(tr("贴图尺寸无效","Invalid texture dimensions"));
+    t.width=int(width);
+    t.height=int(height);
+    t.channelBytes=channelBytes;
+}
+
 // A source and its color variants share one bounded cache. Renderers hold
 // cropped pixels by shared ownership while other frames can evict them.
 struct TextureStream {
@@ -80,19 +86,6 @@ struct TextureWarmup {
     }
 };
 namespace {
-struct Apartment {
-    HRESULT code = CoInitializeEx(nullptr,COINIT_MULTITHREADED);
-    ~Apartment() { if (SUCCEEDED(code)) CoUninitialize(); }
-};
-void checkWic(HRESULT hr,const fs::path& file) {
-    if (FAILED(hr)) throw std::runtime_error(sae::tr("图片读写失败 ","Image I/O failed for ") + file.filename().u8string());
-}
-ComPtr<IWICImagingFactory> makeFactory(const fs::path& file) {
-    ComPtr<IWICImagingFactory> factory;
-    checkWic(CoCreateInstance(CLSID_WICImagingFactory,nullptr,CLSCTX_INPROC_SERVER,IID_PPV_ARGS(&factory)),file);
-    return factory;
-}
-
 // In a premultiplied texture no channel can exceed alpha. Ignore near-opaque rounding noise.
 bool detectPma(const Texture& t) {
     auto& pixels=t.rgba;
@@ -127,10 +120,10 @@ void webp(Texture& t,const std::vector<uint8_t>& bytes) {
 void tga(Texture& t,const std::vector<uint8_t>& b) {
     if (b.size()<18 || b[1] || (b[2]!=2 && b[2]!=10) || (b[16]!=24 && b[16]!=32))
         throw std::runtime_error(sae::tr("需要 24 或 32 位真彩 TGA","A 24-bit or 32-bit true color TGA is required"));
-    t.width=b[12]+256*b[13];t.height=b[14]+256*b[15];
+    assets::setDimensions(t,b[12]+256*b[13],b[14]+256*b[15],1);
     size_t pos=18+b[0],stride=b[16]/8,count=size_t(t.width)*t.height;
     auto bad=std::runtime_error(sae::tr("TGA 数据无效","Invalid TGA data"));
-    if (!count || count>UINT_MAX/4 || pos>b.size() || count>(b.size()-pos)*128) throw bad;
+    if (pos>b.size() || count>(b.size()-pos)*128) throw bad;
     t.rgba.resize(t.baseBytes());
     for (size_t i=0;i<count;) {
         if (pos>=b.size()) throw bad;
@@ -149,73 +142,18 @@ void tga(Texture& t,const std::vector<uint8_t>& b) {
         if (run) pos+=stride;
     }
 }
-void windowsImage(IWICImagingFactory& factory,Texture& tex,std::vector<uint8_t>* bytes,bool header,bool* bgra) {
-    auto& path=tex.path;
-    ComPtr<IWICStream> input;
-    ComPtr<IWICBitmapDecoder> decoder;
-    ComPtr<IWICBitmapFrameDecode> frame;
-    ComPtr<IWICFormatConverter> converter;
-    if (bytes) {
-        checkWic(factory.CreateStream(&input),path);
-        checkWic(input->InitializeFromMemory(bytes->data(),DWORD(bytes->size())),path);
-        checkWic(factory.CreateDecoderFromStream(input.Get(),nullptr,WICDecodeMetadataCacheOnDemand,&decoder),path);
-    } else checkWic(factory.CreateDecoderFromFilename(path.c_str(),nullptr,GENERIC_READ,WICDecodeMetadataCacheOnDemand,&decoder),path);
-    checkWic(decoder->GetFrame(0,&frame),path);
-    UINT width=0,height=0;
-    checkWic(frame->GetSize(&width,&height),path);
-    WICPixelFormatGUID format{};
-    checkWic(frame->GetPixelFormat(&format),path);
-    bool deep=format==GUID_WICPixelFormat64bppRGBA || format==GUID_WICPixelFormat64bppPRGBA ||
-              format==GUID_WICPixelFormat48bppRGB || format==GUID_WICPixelFormat16bppGray ||
-              format==GUID_WICPixelFormat64bppBGRA || format==GUID_WICPixelFormat48bppBGR;
-    tex.channelBytes=deep?2:1;
-    if (!width || !height || uint64_t(width)*height>UINT_MAX/(4*tex.channelBytes))
-        throw std::runtime_error(sae::tr("贴图尺寸无效","Invalid texture dimensions"));
-    tex.width=int(width);tex.height=int(height);
-    if (header) return;
-    IWICBitmapSource* pixels=frame.Get();
-    if (bgra && format==GUID_WICPixelFormat32bppBGRA) {
-        // A streamed PNG is mostly empty. Swizzle the occupied crop below.
-        *bgra=true;
-    } else {
-        checkWic(factory.CreateFormatConverter(&converter),path);
-        auto dest=deep?GUID_WICPixelFormat64bppRGBA:GUID_WICPixelFormat32bppRGBA;
-        checkWic(converter->Initialize(frame.Get(),dest,WICBitmapDitherTypeNone,nullptr,0,WICBitmapPaletteTypeCustom),path);
-        pixels=converter.Get();
-    }
-    tex.rgba.resize(tex.baseBytes());
-    checkWic(pixels->CopyPixels(nullptr,width*4*tex.channelBytes,UINT(tex.rgba.size()),tex.rgba.data()),path);
-    UINT count=0;
-    if (SUCCEEDED(frame->GetColorContexts(0,nullptr,&count)) && count) {
-        std::vector<ComPtr<IWICColorContext>> contexts(count);
-        std::vector<IWICColorContext*> raw(count);
-        for (UINT i=0;i<count;++i) {
-            checkWic(factory.CreateColorContext(&contexts[i]),path);
-            raw[i]=contexts[i].Get();
-        }
-        if (FAILED(frame->GetColorContexts(count,raw.data(),&count))) return;
-        for (auto ctx:raw) {
-            UINT size=0;
-            if (FAILED(ctx->GetProfileBytes(0,nullptr,&size)) || !size) continue;
-            tex.icc.resize(size);
-            checkWic(ctx->GetProfileBytes(size,tex.icc.data(),&size),path);
-            break;
-        }
-    }
-}
-Texture decodeOne(ComPtr<IWICImagingFactory>& factory,const fs::path& path,std::optional<bool> declared,
+Texture decodeOne(assets::ImageDecoder& decoder,const fs::path& path,std::optional<bool> declared,
                   std::vector<uint8_t>* bytes=nullptr,bool header=false,bool* bgra=nullptr,
                   std::vector<uint8_t>* scratch=nullptr) {
     Texture tex{path};
     if (scratch) tex.rgba.swap(*scratch);
-    auto ext=assets::lower(path.extension().u8string());
+    auto ext=extension(path);
     if (ext==".tga" || ext==".webp") {
         auto data=bytes?std::vector<uint8_t>{}:assets::read(path);
         if (ext==".tga") tga(tex,bytes?*bytes:data);
         else webp(tex,bytes?*bytes:data);
     } else {
-        if (!factory) factory=makeFactory(path);
-        windowsImage(*factory.Get(),tex,bytes,header && declared.has_value(),bgra);
+        decoder.decode(tex,bytes,header && declared.has_value(),bgra);
     }
     tex.pma=declared?*declared:detectPma(tex);
     return tex;
@@ -269,15 +207,13 @@ namespace assets {
 std::vector<Texture> decodeBatch(const std::vector<std::pair<fs::path,std::optional<bool>>>& jobs,bool stream) {
     std::vector<Texture> out(jobs.size());
     if (jobs.empty()) return out;
-    // Keep one MTA reference alive across the batch so Windows does not tear down COM between files.
-    Apartment apartment;
     if (stream) {
         auto cache=std::make_shared<TextureStream::Cache>();
-        ComPtr<IWICImagingFactory> factory;
+        assets::ImageDecoder decoder;
         for (size_t i=0;i<jobs.size();++i) {
             auto& [path,pma]=jobs[i];
             auto bytes=std::make_shared<std::vector<uint8_t>>(read(path));
-            auto t=decodeOne(factory,path,pma,bytes.get(),true);
+            auto t=decodeOne(decoder,path,pma,bytes.get(),true);
             // Some formats and automatic PMA detection require a full decode.
             std::vector<uint8_t>().swap(t.rgba);
             t.stream=std::make_shared<TextureStream>(TextureStream{cache,i,bytes,t.pma});
@@ -286,8 +222,8 @@ std::vector<Texture> decodeBatch(const std::vector<std::pair<fs::path,std::optio
         return out;
     }
     if (jobs.size()==1) {
-        ComPtr<IWICImagingFactory> factory;
-        out[0]=decodeOne(factory,jobs[0].first,jobs[0].second);
+        assets::ImageDecoder decoder;
+        out[0]=decodeOne(decoder,jobs[0].first,jobs[0].second);
         return out;
     }
     const size_t cores=std::max<size_t>(1,std::thread::hardware_concurrency());
@@ -298,13 +234,12 @@ std::vector<Texture> decodeBatch(const std::vector<std::pair<fs::path,std::optio
     std::exception_ptr error;
     auto run=[&] {
         try {
-            Apartment workerApartment;
-            ComPtr<IWICImagingFactory> factory;
+            assets::ImageDecoder decoder;
             for (;;) {
                 if (failed.load(std::memory_order_relaxed)) break;
                 size_t i=next.fetch_add(1,std::memory_order_relaxed);
                 if (i>=jobs.size()) break;
-                out[i]=decodeOne(factory,jobs[i].first,jobs[i].second);
+                out[i]=decodeOne(decoder,jobs[i].first,jobs[i].second);
             }
         } catch (...) {
             failed.store(true,std::memory_order_relaxed);
@@ -341,7 +276,7 @@ using Rect=std::array<int,4>;
 std::shared_ptr<const Texture> readRegion(const Texture& page,Rect rect,std::shared_ptr<Texture>& decoded,
                                           std::vector<uint8_t>* scratch=nullptr) {
     bool preload=scratch!=nullptr;
-    auto [x,y,w,h]=rect;
+    const int x=rect[0],y=rect[1],w=rect[2],h=rect[3];
     auto& stream=page.stream;
     auto& path=page.path;
     auto width=page.width,height=page.height;
@@ -368,9 +303,8 @@ std::shared_ptr<const Texture> readRegion(const Texture& page,Rect rect,std::sha
     lock.unlock();
     if (!decoded) decoded=s.state->decoded.lock();
     if (!decoded) {
-        Apartment apartment;
-        ComPtr<IWICImagingFactory> factory;
-        decoded=std::make_shared<Texture>(decodeOne(factory,path,s.pma,s.encoded.get(),false,&s.state->bgra,scratch));
+        assets::ImageDecoder decoder;
+        decoded=std::make_shared<Texture>(decodeOne(decoder,path,s.pma,s.encoded.get(),false,&s.state->bgra,scratch));
         s.state->decoded=decoded;
     }
     auto& raw=*decoded;
@@ -444,8 +378,8 @@ bool Asset::reuseAtlas(const Asset& other) {
 void Asset::shareRegionCache(size_t sources) const {
     if (!warmup || !sources) return;
     static const size_t pool=[] {
-        MEMORYSTATUSEX memory{sizeof(memory)};
-        return GlobalMemoryStatusEx(&memory)?std::min<size_t>(memory.ullTotalPhys/8,8ull<<30):size_t(512ull<<20);
+        auto total=assets::systemMemory().total;
+        return total?std::min<size_t>(total/8,8ull<<30):size_t(512ull<<20);
     }();
     for (auto& page:textures) if (page.stream) {
         auto& cache=*page.stream->cache;
@@ -489,9 +423,7 @@ void Asset::warmTextures(const WorkingSpace& space,Alpha alpha) const {
         }
         if (jobs->empty()) return;
         std::stable_sort(jobs->begin(),jobs->end(),[](auto& a,auto& b){return a.areas.front().first<b.areas.front().first;});
-        MEMORYSTATUSEX memory{sizeof(memory)};
-        if (!GlobalMemoryStatusEx(&memory)) return;
-        size_t free=std::min(memory.ullAvailPhys,memory.ullAvailPageFile);
+        size_t free=assets::systemMemory().available;
         size_t workers=std::min<size_t>({jobs->size(),8,std::thread::hardware_concurrency()/3,free/(largest*6)});
         if (!workers) return;
         auto& cache=*jobs->front().page.stream->cache;
@@ -539,34 +471,8 @@ void enableWarmup(Asset& asset) {
 }
 
 Texture decode(const fs::path& path, std::optional<bool> declared) {
-    Apartment apartment;
-    ComPtr<IWICImagingFactory> factory;
-    return decodeOne(factory,path,declared);
+    assets::ImageDecoder decoder;
+    return decodeOne(decoder,path,declared);
 }
 
-void writePng(const fs::path& path, int width, int height, const uint8_t* rgba) {
-    Apartment apartment;
-    auto factory=makeFactory(path);
-    ComPtr<IWICStream> stream;
-    ComPtr<IWICBitmapEncoder> encoder;
-    ComPtr<IWICBitmapFrameEncode> frame;
-    checkWic(factory->CreateStream(&stream),path);
-    checkWic(stream->InitializeFromFilename(path.c_str(),GENERIC_WRITE),path);
-    checkWic(factory->CreateEncoder(GUID_ContainerFormatPng,nullptr,&encoder),path);
-    checkWic(encoder->Initialize(stream.Get(),WICBitmapEncoderNoCache),path);
-    checkWic(encoder->CreateNewFrame(&frame,nullptr),path);
-    checkWic(frame->Initialize(nullptr),path);
-    checkWic(frame->SetSize(width,height),path);
-    auto format=GUID_WICPixelFormat32bppBGRA;
-    checkWic(frame->SetPixelFormat(&format),path);
-    if (format!=GUID_WICPixelFormat32bppBGRA) throw std::runtime_error(sae::tr("PNG 编码格式无效","Invalid PNG encoding"));
-    std::vector<BYTE> row(width*4);
-    for (int y=0;y<height;++y) {
-        std::copy_n(rgba+size_t(y)*row.size(),row.size(),row.data());
-        for (int x=0;x<width;++x) std::swap(row[4*x],row[4*x+2]);
-        checkWic(frame->WritePixels(1,UINT(row.size()),UINT(row.size()),row.data()),path);
-    }
-    checkWic(frame->Commit(),path);
-    checkWic(encoder->Commit(),path);
-}
 }

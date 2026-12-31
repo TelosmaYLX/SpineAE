@@ -5,7 +5,7 @@ namespace sae::ae::console {
 namespace {
 using Input=Suite<AEGP_IOInSuite4>;
 bool supports(const A_UTF16Char* name) noexcept {
-    try { return name && isSpineData(reinterpret_cast<const wchar_t*>(name)); }
+    try { return name && isSpineData(fs::u8path(utf8(fromUnicode(name)))); }
     catch (...) { return false; }
 }
 // AE may initialize a file directly without a preceding VerifyFileImportable.
@@ -45,7 +45,7 @@ void registerData(SPBasicSuite* basic,AEGP_PluginID id) {
     Suite<AEGP_RegisterSuite5> reg(basic,kAEGPRegisterSuite,kAEGPRegisterSuiteVersion5);
     AEIO_ModuleInfo info{};
     info.sig='SpnD';
-    strcpy_s(info.name,"SpineAE Data");
+    label(info.name,sizeof(info.name),"SpineAE Data");
     info.flags=AEIO_MFlag_INPUT|AEIO_MFlag_FILE|AEIO_MFlag_STILL|AEIO_MFlag_NO_TIME|AEIO_MFlag_NO_OPTIONS|AEIO_MFlag_HSF_AWARE;
     info.max_width=info.max_height=1;
     info.num_filetypes=1;
@@ -56,7 +56,7 @@ void registerData(SPBasicSuite* basic,AEGP_PluginID id) {
     fn.AEIO_VerifyFileImportable=verify;
     fn.AEIO_DrawSparseFrame=draw;
     fn.AEIO_GetInSpecInfo=[](AEIO_BasicData*,AEIO_InSpecH,AEIO_Verbiage* v)->A_Err {
-        strcpy_s(v->type,"SpineAE Data"); return A_Err_NONE;
+        label(v->type,sizeof(v->type),"SpineAE Data"); return A_Err_NONE;
     };
     fn.AEIO_DisposeInSpec=[](AEIO_BasicData*,AEIO_InSpecH)->A_Err {return A_Err_NONE;};
     fn.AEIO_CloseSourceFiles=fn.AEIO_DisposeInSpec;

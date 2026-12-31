@@ -48,24 +48,24 @@ std::unique_ptr<Instance> active(Session& h) {
     return {};
 }
 
-std::vector<std::string> chooseRigs(HWND parent,const fs::path& file,bool allowAll) {
+std::vector<std::string> chooseRigs(NativeWindow parent,const fs::path& file,bool allowAll) {
     auto names=projectSkeletons(file);
     if (names.size()<2) return {""};
     return panel::chooseSkeletons(parent,names,allowAll);
 }
 
-void report(HWND window,const Source& source) {
+void report(NativeWindow window,const Source& source) {
     auto& a=source.asset();
     auto& rig=source.rig();
     std::wostringstream s;
-    s << a.path.filename().wstring();
+    s << wide(a.path.filename().u8string());
     if (!a.skeleton.empty()) s << L" [" << wide(a.skeleton) << L"]";
     s << L"   " << wide(a.projectVersion.empty()?a.header.tag:a.projectVersion) << L"\n"
       << rig.bones.size() << tr(L" 根骨骼   ",L" bones   ") << rig.actions.size() << tr(L" 个动画   ",L" animations   ")
       << rig.skins.size() << tr(L" 个皮肤\n\n",L" skins\n\n");
-    if (!a.atlas.empty()) s << a.atlas.filename().wstring() << L"\n";
+    if (!a.atlas.empty()) s << wide(a.atlas.filename().u8string()) << L"\n";
     for (auto& page:a.textures) if (page.available())
-        s << page.path.filename().wstring() << L"   " << page.width << L" × " << page.height << (page.pma?tr(L"   预乘\n",L"   Premultiplied\n"):tr(L"   直通\n",L"   Straight\n"));
+        s << wide(page.path.filename().u8string()) << L"   " << page.width << L" × " << page.height << (page.pma?tr(L"   预乘\n",L"   Premultiplied\n"):tr(L"   直通\n",L"   Straight\n"));
     const auto& missing=rig.missing;
     if (missing.empty()) s << tr(L"\n贴图完整",L"\nAll textures found");
     else {
@@ -100,7 +100,7 @@ void Controller::submit(Request request) {
     wakeIdle();
 }
 void Controller::notify(const std::string& text,bool error) {
-    if (view && view->window() && IsWindowVisible(view->window())) view->message(text);
+    if (view && windowVisible(view->window())) view->message(text);
     else if (error) panel::showError(main,wide(text));
 }
 // Between full inspections, read only the layer clock, even with baked links.
@@ -194,10 +194,7 @@ void Controller::update() {
 
 void Controller::execute(Request request) try {
     if (request.command==Command::show || request.command==Command::pickGuide) {
-        Panels panels(basic,kAEGPPanelSuite,kAEGPPanelSuiteVersion1);
-        A_Boolean shown=false,front=false;
-        SAE_CHECK(panels->AEGP_IsShown(panelId,&shown,&front));
-        if (!shown || !front) SAE_CHECK(panels->AEGP_ToggleVisibility(panelId));
+        showPanel();
         if (request.command==Command::pickGuide && view) {
             update();
             if (view->current().layer==request.layer && view->current().rig)
@@ -245,7 +242,7 @@ void Controller::execute(Request request) try {
                 panel::fileReport(main,done);
             }
         } catch (const fs::filesystem_error& e) {
-            panel::showError(main,tr(L"无法访问文件或目录\n",L"Cannot access path\n")+e.path1().wstring()+L"\n"+e.path2().wstring());
+            panel::showError(main,tr(L"无法访问文件或目录\n",L"Cannot access path\n")+wide(e.path1().u8string())+L"\n"+wide(e.path2().u8string()));
         }
         return;
     }
@@ -417,7 +414,7 @@ void Controller::execute(Request request) try {
     default: break;
     }
 } catch (const MissingSkeletonVersion&) {
-    if (_wcsicmp(request.importPath.extension().c_str(),L".json")) throw;
+    if (extension(request.importPath)!=".json") throw;
     panel::wrongJson(main);
 }
 }

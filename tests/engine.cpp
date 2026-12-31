@@ -1,5 +1,6 @@
 #include "check.h"
 #include "sae/engine.h"
+#include "sae/entrypoint.h"
 #include "sae/geometry.h"
 #include "fixture.h"
 #include <algorithm>
@@ -885,7 +886,7 @@ static void betaJsonFields() {
     CHECK(linked->checkout().sample(Timeline(linked->rig(),{}),0).vertex_count==3);
 }
 
-int wmain(int argc,wchar_t** argv) {
+int SAE_MAIN {
     return runTest([&]{
         betaJsonFields();
         dynamicControls(Version::v38,"3.8.99");
@@ -1009,10 +1010,19 @@ int wmain(int argc,wchar_t** argv) {
             AssetLinks explicitLinks{atlas,{{"tile.png",png}}};
             auto s2=openSource(rigFile,1,explicitLinks);
             CHECK(s1==s2 && cachedBytes()==mem1);
+#ifdef _WIN32
             // Case-insensitive path match on Windows.
             auto upperPath=rigFile.wstring();
             for (auto& c : upperPath) if (c>=L'a' && c<=L'z') c-=32;
             CHECK(openSource(fs::path(upperPath),1,explicitLinks)==s1);
+#else
+            // Case-sensitive APFS volumes can contain both names.
+            auto upperPath=dir/"RIG.JSON";
+            if (!fs::exists(upperPath)) {
+                fs::copy_file(rigFile,upperPath);
+                CHECK(openSource(upperPath,1,explicitLinks)!=s1);
+            }
+#endif
             // Replacing a linked texture must miss and load the new pixels.
             AssetLinks replaced{atlas,{{"tile.png",altPng}}};
             auto s3=openSource(rigFile,1,replaced);

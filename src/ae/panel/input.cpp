@@ -196,12 +196,6 @@ bool View::skinsInput(UINT msg,WPARAM w,LPARAM l) {
     }
     return true;
 }
-void View::revealDriver(const Row& row) {
-    focusRequested=false;
-    Request request{Command::revealDriver,state.layer};
-    request.constraints.emplace_back(row.kind,row.target.name);
-    submit(std::move(request));
-}
 bool View::constraintsInput(UINT msg,WPARAM w,LPARAM l) {
     auto list=get(List);
     if (msg==WM_LBUTTONDBLCLK) {

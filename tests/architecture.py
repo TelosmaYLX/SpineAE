@@ -5,14 +5,14 @@ import re
 ROOT=Path(__file__).resolve().parents[1]
 # Public contracts and sibling directories that each private module may import.
 ALLOWED={
-    "assets":{"sae/language.h","sae/assets.h","sae/versions.inc"},
+    "assets":{"sae/language.h","sae/assets.h","sae/parallel.h","sae/versions.inc"},
     "time":{"sae/language.h","sae/time.h"},
     "engine":{"sae/language.h","sae/engine.h","sae/geometry.h","sae/versions.inc"},
     "runtime":{"sae/language.h","sae/runtime.h"},
-    "render":{"sae/language.h","sae/primitives.h","sae/render.h","sae/gpu.h"},
+    "render":{"sae/language.h","sae/primitives.h","sae/parallel.h","sae/render.h","sae/gpu.h"},
     "ae/model":{"sae/language.h","sae/engine.h","sae/geometry.h","sae/render.h"},
     "ae/shared":{"model"},
-    "ae/panel":{"model","shared/text.h"},
+    "ae/panel":{"model","shared/text.h","shared/window.h"},
     "ae/effect":{"shared","model","sae/gpu.h","sae/render.h"},
     "ae/project":{"shared","model"},
     "ae/console":{"shared","model","project","panel"},
@@ -27,7 +27,7 @@ def violation(path,reason):
 
 def inspect(path,module):
     text=path.read_text(encoding="utf8")
-    for dep in re.findall(r'^\s*#\s*include\s*[<"]([^">]+)',text,flags=re.M):
+    for dep in re.findall(r'^\s*#\s*(?:include|import)\s*[<"]([^">]+)',text,flags=re.M):
         dep=dep.replace("\\","/")
         first=dep.split("/")[0]
         if first=="spine" and module!="runtime":
@@ -64,7 +64,7 @@ def inspect(path,module):
 
 
 for path in (ROOT/"src").rglob("*"):
-    if path.suffix not in {".cpp",".h",".cu",".cl",".r"}:
+    if path.suffix not in {".cpp",".mm",".h",".cu",".cl",".metal",".r"}:
         continue
     parts=path.relative_to(ROOT/"src").parts
     module="/".join(parts[:2]) if parts[0]=="ae" else parts[0]

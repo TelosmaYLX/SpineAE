@@ -1,4 +1,5 @@
 #include "sae/render.h"
+#include "sae/entrypoint.h"
 #include "check.h"
 #include "fixture.h"
 #include "stream_fixture.h"
@@ -139,6 +140,13 @@ static void officialBlends(const fs::path& folder) {
 }
 
 static void pixels() {
+#ifdef __APPLE__
+    // Spineboy 3.8, pixel (272,160). Reordering the first multiply-add
+    // changes the weighted U by one float step on the Intel Metal runner.
+    auto u=raster::weightedUV(0x1.8fp-1f,0x1.c38p-1f,0x1.c38p-1f,
+                              0x1.56f28p+10f,0x1.8dd2p+10f,0x1.b6374p+11f);
+    CHECK(u==0x1.5bbc18p+12f);
+#endif
     constexpr int w=192,h=96;
     auto source=std::make_shared<Source>(fixture());
     auto p=source->checkout();
@@ -714,16 +722,16 @@ static void slotTextureReplacement() {
     }
 }
 
-int wmain(int argc,wchar_t** argv) {
+int SAE_MAIN {
     return runTest([&] {
-        if (argc==3 && std::wstring(argv[1])==L"--blend") return officialBlends(argv[2]);
+        if (argc==3 && fs::path(argv[1])=="--blend") return officialBlends(argv[2]);
         pixels();
         slotTextureReplacement();
         streamed();
         sparseRegions();
         filtering();
         distantTexture();
-        if (argc==3 && std::wstring(argv[1])==L"--ocio") {
+        if (argc==3 && fs::path(argv[1])=="--ocio") {
             colorPrecision(fs::path(argv[2]).u8string());
             return;
         }

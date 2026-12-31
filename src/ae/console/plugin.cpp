@@ -1,14 +1,18 @@
 #include "console/console.h"
+#include "shared/module.h"
 #include "model/labels.h"
+#include "AE_GeneralPlugPanels.h"
+#include <cmath>
 #include <algorithm>
 #include <cstring>
 
 namespace sae::ae::console {
+using Panels=Suite<AEGP_PanelSuite1>;
 namespace {
 A_Err sizes(AEGP_PanelRefcon ref,A_LPoint* points,A_long* n) {
     auto& app=*reinterpret_cast<Controller*>(ref);
-    int dpi=app.main?int(GetDpiForWindow(app.main)):96;
-    points[0].x=MulDiv(320,dpi,96); points[0].y=MulDiv(536,dpi,96);
+    auto scale=uiScale(app.main);
+    points[0].x=std::lround(320*scale); points[0].y=std::lround(536*scale);
     *n=1;
     return A_Err_NONE;
 }
@@ -43,7 +47,12 @@ A_Err create(AEGP_GlobalRefcon ref,AEGP_CreatePanelRefcon ctx,AEGP_PlatformViewR
     try {
         Panels panels(app.basic,kAEGPPanelSuite,kAEGPPanelSuiteVersion1);
         SAE_CHECK(panels->AEGP_SetTitle(panel,reinterpret_cast<const A_u_char*>(effectName)));
-        app.view=std::make_unique<panel::View>(parent,[&app](Request r){app.submit(std::move(r));});
+#ifdef __APPLE__
+        auto container=(__bridge void*)parent;
+#else
+        auto container=parent;
+#endif
+        app.view=std::make_unique<panel::View>(container,[&app](Request r){app.submit(std::move(r));});
         app.view->canEditBone=[&app](const BoneEdit& change) {
             try {
                 auto& state=app.view->current();
@@ -84,7 +93,7 @@ A_Err command(AEGP_GlobalRefcon ref,AEGP_CommandRefcon ctx,AEGP_Command cmd,AEGP
             app.execute(std::move(op));
             if (seek) {
                 if (app.view && app.view->animating() && !app.view->scrubbing()) app.updateTime();
-                app.nextTime=GetTickCount64()+12;
+                app.nextTime=milliseconds()+12;
                 *done=true;
                 return A_Err_NONE;
             }
@@ -109,7 +118,7 @@ A_Err menus(AEGP_GlobalRefcon ref,AEGP_UpdateMenuRefcon ctx,AEGP_WindowType) {
 }
 // Selection, the playhead and files outside AE may change without a
 // project edit. Never retain host handles between idle callbacks.
-bool needsUpdate(Controller& app,ULONGLONG now) {
+bool needsUpdate(Controller& app,uint64_t now) {
     project::Session h(app.basic,app.id);
     auto item=h.activeCompItem();
     A_long comp=0;
@@ -143,10 +152,9 @@ A_Err idle(AEGP_GlobalRefcon ref,AEGP_IdleRefcon ctx,A_long* sleep) {
     struct Guard { bool& flag; ~Guard() { flag=false; } } guard{app.busy};
     app.busy=true;
     try {
-        if (!app.receiver) app.connect();
+        app.connect();
         auto panel=app.view?app.view->window():nullptr;
-        auto host=app.main && IsWindow(app.main)?app.main:mainWindow(app.basic);
-        if (modalDialogOpen(host,panel)) return A_Err_NONE;
+        if (modalDialogOpen(app.main,panel)) return A_Err_NONE;
         if (takeWarmupMigration()) project::migrateWarmups(project::Session(app.basic,app.id));
         if (!app.queue.empty()) {
             Commands cmds(app.basic,kAEGPCommandSuite,kAEGPCommandSuiteVersion1);
@@ -167,8 +175,8 @@ A_Err idle(AEGP_GlobalRefcon ref,AEGP_IdleRefcon ctx,A_long* sleep) {
             } else SAE_CHECK(cmds->AEGP_DoCommand(app.dispatch));
         }
         bool scrubbing=app.view && app.view->scrubbing();
-        auto now=GetTickCount64();
-        if (app.view && app.view->window() && IsWindowVisible(app.view->window())) {
+        auto now=milliseconds();
+        if (app.view && windowVisible(app.view->window())) {
             if (!app.view->animating()) app.previewing=false;
             if (!app.previewing && !scrubbing && app.view->takeFocusRequest() && app.view->guidePage()) {
                 project::Session h(app.basic,app.id);
@@ -215,41 +223,12 @@ A_Err death(AEGP_GlobalRefcon,AEGP_DeathRefcon ctx) {
     delete reinterpret_cast<Controller*>(ctx);
     return A_Err_NONE;
 }
-LRESULT CALLBACK receive(HWND wnd,UINT msg,WPARAM w,LPARAM l,UINT_PTR,DWORD_PTR context) {
-    auto& app=*reinterpret_cast<Controller*>(context);
-    if (msg==pickMessage) {
-        if (w) {
-            app.submit({Command::pickGuide,int(l),*reinterpret_cast<const std::vector<Target>*>(w)});
-            return 0;
-        }
-        auto view=app.view.get();
-        if (!view || !view->window() || !IsWindowVisible(view->window()) || !view->guidePage() || !view->current().rig ||
-            view->current().layer!=int(l)) return 0;
-        return reinterpret_cast<LRESULT>(static_cast<PickPanel*>(view));
-    }
-    if (msg==timeMessage) {
-        auto view=app.view.get();
-        if (!app.busy && !app.previewing && view && view->window() && IsWindowVisible(view->window()) &&
-            view->animating() && !view->scrubbing() && view->current().layer==int(l) && view->current().rig) {
-            double sec=0;
-            std::memcpy(&sec,&w,sizeof(sec));
-            view->syncTime(Playback::sequenceTime(sec,view->current().period));
-        }
-        return 0;
-    }
-    if (msg==actionMessage) {
-        if (w>0 && w<Count && parameters[w-1].kind==Kind::mask) app.submit({Command::syncMasks,int(l)});
-        else if (w>0 && w<Count && isTextureControl(Param(w))) app.submit({Command::syncTextures,int(l)});
-        else if (guideControl(Param(w))) app.submit({Command::syncGuides,int(l)});
-        else switch (w) {
-        case FileButton: app.submit({Command::replace,int(l)});break;
-        case ConsoleButton: app.submit({Command::show});break;
-        case MasterButton: app.submit({Command::selectMaster,int(l)});break;
-        }
-        return 0;
-    }
-    return DefSubclassProc(wnd,msg,w,l);
 }
+void Controller::showPanel() {
+    Panels panels(basic,kAEGPPanelSuite,kAEGPPanelSuiteVersion1);
+    A_Boolean shown=false,front=false;
+    SAE_CHECK(panels->AEGP_IsShown(panelId,&shown,&front));
+    if (!shown || !front) SAE_CHECK(panels->AEGP_ToggleVisibility(panelId));
 }
 
 void Controller::install() {
@@ -270,22 +249,14 @@ void Controller::install() {
     SAE_CHECK(panels->AEGP_RegisterCreatePanelHook(id,panelId,create,reinterpret_cast<AEGP_CreatePanelRefcon>(this),false));
     SAE_CHECK(reg->AEGP_RegisterIdleHook(id,idle,reinterpret_cast<AEGP_IdleRefcon>(this)));
     SAE_CHECK(reg->AEGP_RegisterDeathHook(id,death,reinterpret_cast<AEGP_DeathRefcon>(this)));
-}
-void Controller::connect() {
-    main=mainWindow(basic);
-    if (!main) return;
-    receiver=CreateWindowExW(0,L"STATIC",nullptr,0,0,0,0,0,HWND_MESSAGE,nullptr,GetModuleHandleW(nullptr),nullptr);
-    SetWindowSubclass(receiver,receive,1,DWORD_PTR(this));
-    SetPropW(main,consoleKey,receiver);
-}
-Controller::~Controller() {
-    if (main && GetPropW(main,consoleKey)==receiver) RemovePropW(main,consoleKey);
-    if (receiver) DestroyWindow(receiver);
-    purgeSources();
+#ifdef __APPLE__
+    // PF may post its first UI request before AE calls the first idle hook.
+    connect();
+#endif
 }
 }
 
-extern "C" DllExport A_Err EntryPointFunc(SPBasicSuite* basic,A_long,A_long,AEGP_PluginID id,AEGP_GlobalRefcon* ref) {
+A_Err saeStart(SPBasicSuite* basic,A_long,A_long,AEGP_PluginID id,AEGP_GlobalRefcon* ref) {
     try {
         auto c=std::make_unique<sae::ae::console::Controller>(basic,id);
         c->install();

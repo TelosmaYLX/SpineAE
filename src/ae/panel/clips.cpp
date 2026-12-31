@@ -1,8 +1,5 @@
 #include "panel/view.h"
-#include "panel/popup.h"
 #include "model/params.h"
-#include "shared/text.h"
-#include <windowsx.h>
 #include <algorithm>
 #include <cmath>
 
@@ -163,43 +160,6 @@ void View::selectClips(ClipSet clips,bool refresh) {
     group=std::move(clips);
     if (refresh) buttons();
 }
-void View::clickClip(size_t track,int index) {
-    auto key=std::make_pair(track,index);
-    if ((pressMods&MK_SHIFT) && clipAnchor && clipAnchor->first==track &&
-        clipAnchor->second<int(state.lanes[track].clips.size())) {
-        if (!(pressMods&MK_CONTROL)) priorSelection.clear();
-        for (int i=std::min(index,clipAnchor->second);i<=std::max(index,clipAnchor->second);++i)
-            priorSelection.emplace(track,i);
-    } else {
-        clipAnchor=key;
-        if (!pressMods) priorSelection.clear();
-        if (!(pressMods&MK_CONTROL) || !priorSelection.erase(key)) priorSelection.insert(key);
-    }
-    selectClips(std::move(priorSelection));
-}
-void View::updateBox(POINT p) {
-    auto r=strip();
-    p.x=std::clamp(p.x,r.left,r.right);
-    p.y=std::clamp(p.y,r.top,LONG(timelineBottom()-1));
-    marquee={std::min(press.x,p.x),std::min(press.y,p.y),std::max(press.x,p.x),std::max(press.y,p.y)+1};
-    if (marquee.left==marquee.right) ++marquee.right;
-    boxSelection=pressMods?priorSelection:ClipSet{};
-    if (marquee.right-marquee.left<=px(3) && marquee.bottom-marquee.top<=px(3)) {
-        marquee={};
-        return;
-    }
-    for (size_t n=0;n<openTracks.size();++n) {
-        if (!openTracks[n]) continue;
-        auto lane=strip(n);
-        if (marquee.bottom<=lane.top || marquee.top>=lane.bottom) continue;
-        auto& clips=state.lanes[n].clips;
-        for (int i=0;i<int(clips.size());++i) {
-            int x=timeX(clips[i].at),right=timeX(shownEnd(n,i));
-            if (x>=right || x>=marquee.right || right<=marquee.left) continue;
-            if (!pressMods || !boxSelection.erase({n,i})) boxSelection.emplace(n,i);
-        }
-    }
-}
 void View::deleteGroup() {
     Request op{Command::removeSwitch,state.layer};
     op.track=group.begin()->first;
@@ -208,53 +168,6 @@ void View::deleteGroup() {
     if (!op.edit->error.empty()) {message(op.edit->error);return;}
     selectClips({});
     submit(std::move(op));
-}
-void View::moveGroup(POINT p,WPARAM mods) {
-    auto& lane=currentLane();
-    auto r=strip();
-    double dx=(p.x-press.x)*(visibleEnd()-visibleStart())/std::max(1L,r.right-r.left);
-    double delta=lane.frame>0?std::round(dx/lane.frame)*lane.frame:dx;
-    double lo=lane.start-lane.end,hi=lane.end-lane.start;
-    for (auto [n,i]:group) {
-        auto at=state.lanes[n].clips[i].at;
-        lo=std::max(lo,lane.start-at);
-        hi=std::min(hi,lane.end-lane.frame-at);
-    }
-    // Snap the entire selection by one common offset, preserving inter-track spacing.
-    dragState.seam.reset();
-    if ((autoSnap || (mods&MK_SHIFT)) && !(mods&MK_CONTROL)) {
-        std::set<double> edges{lane.start,lane.end};
-        if (mods&MK_SHIFT) edges.insert(lane.snap(lane.now));
-        for (size_t n=0;n<openTracks.size();++n) {
-            auto& other=state.lanes[n];
-            if (!openTracks[n] || !other.enabled) continue;
-            for (int i=0;i<int(other.clips.size());++i) {
-                if (group.count({n,i})) continue;
-                auto& c=other.clips[i];
-                edges.insert(c.at);
-                if (c.range.length) edges.insert(c.at+c.range.length);
-            }
-        }
-        double best=px(5)*(visibleEnd()-visibleStart())/std::max(1L,r.right-r.left);
-        for (auto [n,i]:group) {
-            auto& c=state.lanes[n].clips[i];
-            for (double t:{c.at,c.at+c.range.length}) {
-                auto edge=edges.lower_bound(t+dx-best);
-                for (;edge!=edges.end() && *edge<=t+dx+best;++edge) {
-                    double candidate=*edge-t;
-                    if (candidate<lo || candidate>hi || std::abs(candidate-dx)>=best) continue;
-                    delta=candidate;best=std::abs(candidate-dx);dragState.seam=*edge;
-                }
-            }
-        }
-    }
-    delta=std::clamp(delta,lo,std::max(lo,hi));
-    moveOp={Command::moveSwitch,state.layer};
-    moveOp.track=activeTrack;
-    moveOp.group=group;
-    moveOp.at=delta;
-    moveOp.edit=std::make_shared<ClipEdit>(planEdit(state.lanes,moveOp));
-    dragState.valid=moveOp.edit->error.empty();
 }
 const std::vector<Switch>& View::shownClips(size_t track) const {
     if ((dragState.kind==Gesture::move || dragState.kind==Gesture::batch || dragState.kind==Gesture::trimIn) && dragState.valid && moveOp.edit)
@@ -295,35 +208,5 @@ void View::editClip(Command command,int to) {
         op.names.push_back(actions.front());
     }
     commitEdit(std::move(op));
-}
-void View::finishGesture() {
-    auto kind=dragState.kind;
-    bool apply=dragState.valid,whole=dragState.stepping,replace=dragState.replacing;
-    ReleaseCapture();
-    if (!apply || kind==Gesture::pick || kind==Gesture::pending) return;
-    if (kind==Gesture::trim) {
-        auto& clip=currentLane().clips.at(moving);
-        ActionSpan range=clip.range;
-        range.length=preview-clip.at;
-        range.loop=whole?1:clip.range.loop;
-        if (std::abs(range.length-clip.range.length)<1e-8 && range.loop==clip.range.loop) return;
-        submit({Command::trim,state.layer,{},{},{clip.name},clip.at,0,activeTrack,-1,0,range});
-    } else if (kind==Gesture::move || kind==Gesture::trimIn) {
-        commitEdit(std::move(moveOp));
-    } else if (kind==Gesture::drop) {
-        chooseTrack(dropTrack);
-        timelineKeys=true;
-        if (replace) {
-            selectedClip=moving;
-            editClip(Command::replaceClip);
-            return;
-        }
-        auto& lane=currentLane();
-        selectedClip=0;clipFocus=true;
-        for (auto& c:lane.clips) if (c.at<preview-1e-5) ++selectedClip;
-        Request op{Command::drop,state.layer,{},{},actions,preview,0,activeTrack};
-        op.range={dropLength(),1};
-        submit(std::move(op));
-    }
 }
 }

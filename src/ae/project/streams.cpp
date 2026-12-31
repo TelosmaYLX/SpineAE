@@ -16,13 +16,13 @@ struct CompTags {
 struct TagCache {
     AEGP_TimeStamp stamp{};
     uint64_t layerHash=0;
-    ULONGLONG at=0;
+    uint64_t at=0;
     bool hasStamp=false;
     CompTags tags;
 };
 AEGP_ProjectH tagProject=nullptr;
 std::map<int,TagCache> tagCache;
-ULONGLONG tagRetryAt=0;
+uint64_t tagRetryAt=0;
 
 std::string jsQuote(std::string_view text) {
     std::string out;
@@ -82,7 +82,7 @@ CompTags readCompTags(const Session& h,AEGP_CompH comp,int compId) {
     Suite<AEGP_RenderSuite5> render(h.basic,kAEGPRenderSuite,kAEGPRenderSuiteVersion5);
     AEGP_TimeStamp stamp{};
     bool hasStamp=!render->AEGP_GetCurrentTimestamp(&stamp);
-    auto now=GetTickCount64();
+    auto now=milliseconds();
     auto it=tagCache.find(compId);
     auto cached=[&]() -> CompTags { return it!=tagCache.end()?it->second.tags:CompTags{}; };
     if (it!=tagCache.end() && it->second.layerHash==layerHash && it->second.hasStamp==hasStamp &&

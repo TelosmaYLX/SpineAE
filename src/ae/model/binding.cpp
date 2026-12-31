@@ -189,7 +189,9 @@ Binding Binding::decode(std::string_view data) {
     else if (schema!=bindingSchema) throw std::runtime_error(tr("工程数据版本不兼容","Incompatible project data"));
     b.media=j.value("media",std::string{});
     b.skeleton=j.value("skeleton",std::string{});
-    b.file=fs::u8path(j.at("file").get<std::string>());
+    auto path=j.at("file").get<std::string>();
+    // A backslash is legal in a native POSIX filename.
+    b.file=path.rfind('/',0)==0?fs::u8path(path):spinePath(std::move(path));
     j.at("durations").get_to(b.durations);
     j.at("actions").get_to(b.actions); j.at("skins").get_to(b.skins);
     auto bounds=j.at("bounds").get<std::array<float,4>>();

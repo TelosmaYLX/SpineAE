@@ -33,6 +33,12 @@ struct Values : Reader {
     }
 };
 void fileManagement() {
+    // A project copied from Windows must retain a searchable filename on macOS.
+    Binding foreign;
+    foreign.file=fs::u8path(R"(D:\demo\骨架\hero.json)");
+    CHECK(Binding::decode(foreign.encode()).file.filename()=="hero.json");
+    foreign.file=fs::u8path(R"(/Volumes/Demo/骨架/A\B.json)");
+    CHECK(Binding::decode(foreign.encode()).file.native()==foreign.file.native());
     auto root=fs::temp_directory_path()/("sae-files-"+std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
     CHECK(fs::create_directory(root));
     struct Cleanup {

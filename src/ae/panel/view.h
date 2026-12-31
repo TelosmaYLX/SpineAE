@@ -4,8 +4,10 @@
 #include "panel/viewport.h"
 #include "model/labels.h"
 #include "panel/gesture.h"
-#include <windows.h>
+#include "shared/window.h"
+#ifdef _WIN32
 #include <commctrl.h>
+#endif
 #include <functional>
 #include <optional>
 #include <set>
@@ -13,8 +15,10 @@
 #include <string_view>
 
 namespace sae::ae::panel {
+#ifdef _WIN32
 inline constexpr UINT previewButton=WM_APP+12;
 inline constexpr UINT_PTR trackResizeTimer=3;
+#endif
 enum Id {
     Import=100,Reload,Expand,Collapse,Replace,Bones,Points,Skins,Actions,Linked,Search,List,
     Rotate,ScaleInherit,ThreeD,Create,Refresh,Apply,ResetSkins,KeySkin,Constraints,Order,Events,Settings,WriteMarkers,
@@ -26,18 +30,19 @@ enum class Icon { tree, search, clearSearch, bone, zeroBone, point, skins, skin,
                   root, right, down, ik, path, clipping, pathAttachment, physics, slider, transform, order, slot, event, check, gear, control, baked, join, magnet, plus, close, undo, redo,
                   eye, solo, dot, activeDot, lock, unlock, axes, missingImage, missingFile, layerStack, swapImage, fitTime, wide };
 using Submit=std::function<void(Request)>;
+struct AppKitPanel;
 class View : public PickPanel {
 public:
     static int preferredZoom();
     static bool preferredFrames();
-    View(HWND container,Submit submit,int zoom=preferredZoom());
+    View(NativeWindow container,Submit submit,int zoom=preferredZoom());
     void setZoom(int percent);
     void setShowFrames(bool frames);
     View(const View&)=delete;
     ~View();
     void update(ConsoleState state);
     void syncTime(double time);
-    HWND window() const { return root; }
+    NativeWindow window() const;
     const ConsoleState& current() const { return state; }
     bool locked() const { return pinned; }
     bool animating() const { return scope==Scope::actions; }
@@ -64,49 +69,12 @@ public:
     bool bonePage() const { return tab()==Bones; }
     bool takeFocusRequest() { bool request=focusRequested;focusRequested=false;return request; }
 private:
-    static constexpr COLORREF background=RGB(43,43,43),field=RGB(32,32,32),ink=RGB(219,219,219),
-                              muted=RGB(158,158,158),accent=RGB(50,126,194);
-    struct Visible { int index,depth,children; };
-    struct Scroll { int maxTop=0,travel=0; RECT thumb{}; };
-    using Key=std::pair<Node,std::string>;
-    HWND container,root=nullptr,tips=nullptr;
-    HWND editor=nullptr,dockHint=nullptr;
-    void openEditor();
-    void dockEditor();
-    LRESULT editorInput(HWND,UINT,WPARAM,LPARAM);
-    // The v2 size works with both legacy and themed Windows common controls.
-    TOOLINFOW clipTip{TTTOOLINFOW_V2_SIZE};
-    int tipTrack=-1;
-    std::optional<LPARAM> listMouse;
-    HWND hoveredButton=nullptr;
-    int rowAt(POINT client,RECT* bounds=nullptr) const;
-    int contextRow(POINT& screen) const;
-    int hoveredRow() const;
-    void invalidateRow(int index) const;
-    std::vector<int> clipEndRows;
-    bool editingMenu=false,pinned=false,focusRequested=false;
-    void hideClipTip();
-    void hoverClip(WPARAM,LPARAM);
-    void showTip(HWND,RECT,std::wstring&,int);
-    void relayTip(WPARAM,LPARAM);
-    HWND controls[End-Import]{};
-    HWND get(Id id) const { return controls[id-Import]; }
+    static constexpr int levels[]={80,90,100,110,125,150};
+    bool pinned=false,focusRequested=false;
     Submit submit;
-    ULONG_PTR graphics=0;
-    HFONT font=nullptr,strong=nullptr,detailFont=nullptr,numberFont=nullptr;
-    int numberHeight=0;
-    HBRUSH editBrush=nullptr,listBrush=nullptr;
-    int dpi=0;
-    int drag=0,wheel=0;
-    int px(int value) const { return MulDiv(value,dpi,96); }
-    int railWidth() const { return tab()==Order?2*px(19):px(19); }
-    int arrow(int depth) const;
-    Scroll scroll() const;
-    void scrollTo(int top);
     ConsoleState state;
     std::string status;
     std::vector<std::string> actions,selectedEvents;
-    int anchor=-1;
     void deselect();
     Scope scope=Scope::bones;
     struct Tab { Id id; Scope scope; const wchar_t* label; Icon icon; };
@@ -115,6 +83,7 @@ private:
         {Constraints,Scope::constraints,tr(L"约束",L"Rig"),Icon::constraints},{Order,Scope::order,tr(L"绘制顺序",L"Order"),Icon::order},
         {Skins,Scope::skins,tr(L"皮肤",L"Skins"),Icon::skins},{Events,Scope::events,tr(L"事件",L"Events"),Icon::events}
     };
+    using Key=std::pair<Node,std::string>;
     struct PageState {
         std::optional<Scope> filter;
         std::wstring query;
@@ -168,12 +137,144 @@ private:
         {RateEdit,tr(L"动画速度只影响轨道上选中的这一次播放，0% 冻结，负值倒放",L"Clip speed affects the selected clip. Zero freezes and negative values reverse playback.")},
         {FadeEdit,tr(L"动画末尾姿态权重渐隐时长；叠加轨退回主轨，主轨退回初始姿态",L"Fade out to the main track or setup pose.")}
     };
+    const wchar_t* axesLabel() const { return localAxes?tr(L"本地",L"Local"):tr(L"世界",L"World"); }
+    struct Visible { int index,depth,children; };
+    Inherit inherit;
+    std::vector<Row> data;
+    std::vector<Visible> visible;
+    bool searching=false;
+    auto& folds() { return searching?pageState().folded:tree().folded; }
+    std::vector<std::string> slots;
+    void editParts(Parts);
+    void addParts(bool fixed);
+    void renamePart(int);
+    void removeParts(const std::vector<std::string>& names);
+    void toggleSlots(const std::vector<std::string>& names);
+    std::vector<ConstraintKey> constraints,toBind,toUnbind;
+    std::vector<std::string> ikControls;
+    std::vector<Target> constraintBones;
+    bool constraintPicked(const Row&) const;
+    void constraintButtons();
+    void selectIKControls();
+    void revealDriver(const Row&);
+    void requestConstraints(bool bind,SaBoneMode mode=SA_BONE_ADDITIVE);
+    std::vector<Target> selected;
+    std::vector<std::string> uncontrolledBones,controlledBones;
+    void requestBoneControls(SaBoneMode mode=SA_BONE_ADDITIVE);
+    std::vector<std::string> skins;
+    bool folderRow(int row) const {
+        if (row<0 || row>=int(visible.size())) return false;
+        auto& item=data[visible[row].index];
+        return item.folder() || (constraintPage() && item.parent<0);
+    }
+    void fold(int row);
+    bool listsTarget(const Target& target) const;
+    void rebuild(bool preserve=false);
+    void flatten(bool preserve);
+    void send(Command cmd,std::vector<std::string> names={});
+    void buttons(bool selection=false);
+    static bool available(const Parts&,const std::vector<std::string>&,bool fixed=false);
+    bool flattenRows();
+    void bindingChoices();
+    void driverChoices();
+
+    static constexpr Id laneIds[]={MainLane,Overlay1,Overlay2,Overlay3,Overlay4,Overlay5};
+    static_assert(std::size(laneIds)==Binding::trackCount);
+    std::array<bool,Binding::trackCount> openTracks{true};
+    int rowCount(size_t before=Binding::trackCount) const;
+    size_t activeTrack=0,dropTrack=0;
+    const Arrangement& currentLane() const { return state.lanes[activeTrack]; }
+    void chooseTrack(size_t track);
+    Viewport viewport,initialView,lastDetail;
+    double visibleStart() const;
+    double visibleEnd() const;
+    bool inView(double t) const { return t>=visibleStart()-1e-8 && t<=visibleEnd()+1e-8; }
+    int timeX(double at) const;
+    double timeAt(int x) const;
+    double shownEnd(size_t track,int index) const;
+    int endX(size_t track,int index) const;
+    int tail(int x,size_t track) const;
+    int head(int x,size_t track) const;
+    int clipAt(int x,size_t track,int tolerance=1) const;
+    bool showFrames=false;
+    std::wstring formatTime(double seconds,bool unit=true) const;
+    double parseTime(const wchar_t* text,bool& ok) const;
+    Request moveOp{Command::moveSwitch};
+    bool clipFocus=false,timelineKeys=false;
+    ClipSet group,priorSelection,boxSelection;
+    std::optional<ClipSet::value_type> clipAnchor;
+    std::shared_ptr<const ClipEdit> pendingGroup;
+    ClipSet selection() const;
+    void selectClips(ClipSet clips,bool refresh=true);
+    void deleteGroup();
+    void shiftClips(int frames);
+    double scrubTime(int x,bool snap) const;
+    void previewMove(int target,int reorder);
+    void editClip(Command command,int to=-1);
+    void commitEdit(Request op);
+    const std::vector<Switch>& shownClips(size_t track) const;
+    bool canMix(size_t track,int index) const;
+    double shownMix(size_t track,int index) const;
+    TimelineGesture dragState;
+    double dropLength() const;
+    void appendActions();
+    bool canReplace(size_t track,int index) const;
+    int moving=-1;
+    double preview=0;
+    bool mainSnap=true,autoSnap=true;
+    void snapEdges(int x,bool force,int reorder);
+    double cycle(size_t track,int index) const;
+    void snapCycle(int x,size_t track);
+    int selectedClip=-2; // Follow AE until a clip is selected, -1 clears selection.
+    int clipIndex() const;
+    int zoom=100;
+#ifdef __APPLE__
+    friend struct AppKitPanel;
+    std::unique_ptr<AppKitPanel> native;
+    int px(int n) const { return n; } // NSView bounds are in points.
+#else
+    bool editingMenu=false;
+    static constexpr COLORREF background=RGB(43,43,43),field=RGB(32,32,32),ink=RGB(219,219,219),
+                              muted=RGB(158,158,158),accent=RGB(50,126,194);
+    struct Scroll { int maxTop=0,travel=0; RECT thumb{}; };
+    HWND container,root=nullptr,tips=nullptr;
+    HWND editor=nullptr,dockHint=nullptr;
+    void openEditor();
+    void dockEditor();
+    LRESULT editorInput(HWND,UINT,WPARAM,LPARAM);
+    // The v2 size works with both legacy and themed Windows common controls.
+    TOOLINFOW clipTip{TTTOOLINFOW_V2_SIZE};
+    int tipTrack=-1;
+    std::optional<LPARAM> listMouse;
+    HWND hoveredButton=nullptr;
+    int rowAt(POINT client,RECT* bounds=nullptr) const;
+    int contextRow(POINT& screen) const;
+    int hoveredRow() const;
+    void invalidateRow(int index) const;
+    std::vector<int> clipEndRows;
+    void hideClipTip();
+    void hoverClip(WPARAM,LPARAM);
+    void showTip(HWND,RECT,std::wstring&,int);
+    void relayTip(WPARAM,LPARAM);
+    HWND controls[End-Import]{};
+    HWND get(Id id) const { return controls[id-Import]; }
+    ULONG_PTR graphics=0;
+    HFONT font=nullptr,strong=nullptr,detailFont=nullptr,numberFont=nullptr;
+    int numberHeight=0;
+    HBRUSH editBrush=nullptr,listBrush=nullptr;
+    int dpi=0;
+    int drag=0,wheel=0;
+    int px(int value) const { return MulDiv(value,dpi,96); }
+    int railWidth() const { return tab()==Order?2*px(19):px(19); }
+    int arrow(int depth) const;
+    Scroll scroll() const;
+    void scrollTo(int top);
+    int anchor=-1;
     int rowHeight() const { return px(22); }
     bool narrow=false,wrapFooterButtons=false,hasAudio=false,wrapEvents=false;
     static constexpr int searchHeight=50,tabHeight=25;
     int searchRight(int width) const { return width-px(127); }
     int axesLeft(int width) const { return width-px(language==Language::english?64:56); }
-    const wchar_t* axesLabel() const { return localAxes?tr(L"本地",L"Local"):tr(L"世界",L"World"); }
     int toolsRight=0;
     int toolbar() const { return px(searchHeight+tabHeight*(narrow?2:1)); }
     int listTop() const { return toolbar()+px(guidePage()?23:1); }
@@ -204,14 +305,7 @@ private:
         if (animating()) return px(propertyTop()+(inlineFields?25:49));
         return px(propertyTop()+(wrapFooterButtons?82:54));
     }
-    static constexpr Id laneIds[]={MainLane,Overlay1,Overlay2,Overlay3,Overlay4,Overlay5};
-    static_assert(std::size(laneIds)==Binding::trackCount);
-    std::array<bool,Binding::trackCount> openTracks{true};
-    int rowCount(size_t before=Binding::trackCount) const;
     int timelineBottom() const { return timelineTop+px(23)+ruler+rowCount()*laneHeight-px(2); }
-    size_t activeTrack=0,dropTrack=0;
-    const Arrangement& currentLane() const { return state.lanes[activeTrack]; }
-    void chooseTrack(size_t track);
     int timelineTop=0,laneHeight=0,ruler=0,toolLeft=0;
     int splitterHeight() const { return px(8); }
     int laneSize=0,editorLaneSize=0,initialLaneHeight=0;
@@ -220,7 +314,6 @@ private:
     int fitLaneHeight(int available,int desired) const;
     void placeTracks(Positions&,int width,int bottom,bool show);
     void resizeTracks(int height);
-    Viewport viewport,initialView,lastDetail;
     void finishNavigation(Viewport previous);
     void toggleRange();
     struct RangeBar { RECT track,thumb; int travel; };
@@ -229,9 +322,6 @@ private:
     Pan pan=Pan::bar;
     bool panned=false;
     void panTo(int x);
-    double visibleStart() const;
-    double visibleEnd() const;
-    bool inView(double t) const { return t>=visibleStart()-1e-8 && t<=visibleEnd()+1e-8; }
     void revealClip(int index);
     void drawRuler(HDC dc);
     RECT playhead(double at) const;
@@ -239,72 +329,27 @@ private:
     RECT strip(size_t track=0) const;
     int trackAt(POINT p) const;
     int dragTrack(POINT p) const;
-    int timeX(double at) const;
-    double timeAt(int x) const;
-    double shownEnd(size_t track,int index) const;
-    int endX(size_t track,int index) const;
-    int tail(int x,size_t track) const;
-    int head(int x,size_t track) const;
-    int clipAt(int x,size_t track,int tolerance=1) const;
-    bool showFrames=false;
-    std::wstring formatTime(double seconds,bool unit=true) const;
-    double parseTime(const wchar_t* text,bool& ok) const;
     RECT unitRect() const;
-    Request moveOp{Command::moveSwitch};
-    bool clipFocus=false,timelineKeys=false;
-    ClipSet group,priorSelection,boxSelection;
-    std::optional<ClipSet::value_type> clipAnchor;
-    std::shared_ptr<const ClipEdit> pendingGroup;
     RECT marquee{};
     WPARAM pressMods=0;
-    ClipSet selection() const;
-    void selectClips(ClipSet clips,bool refresh=true);
     void updateBox(POINT p);
     void moveGroup(POINT p,WPARAM mods);
-    void deleteGroup();
     bool shortcut(WPARAM key,WPARAM mods,bool alt,bool repeat);
-    void shiftClips(int frames);
-    double scrubTime(int x,bool snap) const;
     void scrubTo(int x,bool snap,bool force);
     void clickClip(size_t track,int index);
     int reorderTarget() const;
-    void previewMove(int target,int reorder);
-    void editClip(Command command,int to=-1);
-    void commitEdit(Request op);
-    const std::vector<Switch>& shownClips(size_t track) const;
     void drawSequence(HDC dc);
     void drawLane(HDC,size_t track,bool selected);
-    bool canMix(size_t track,int index) const;
-    double shownMix(size_t track,int index) const;
     void showMix();
     void showClipProps();
     Request editMix{Command::transition};
     Request editSpan{Command::trim};
-    TimelineGesture dragState;
     POINT press{},pointer{};
-    double dropLength() const;
-    void appendActions();
-    bool canReplace(size_t track,int index) const;
-    int moving=-1;
     bool body=false;
-    double preview=0;
-    bool mainSnap=true,autoSnap=true;
-    void snapEdges(int x,bool force,int reorder);
-    double cycle(size_t track,int index) const;
-    void snapCycle(int x,size_t track);
-    int selectedClip=-2; // Follow AE until a clip is selected, -1 clears selection.
-    int clipIndex() const;
     void showCycles();
     Request editCycles{Command::trim};
     void finishGesture();
-    int zoom=100;
     void settings();
-    Inherit inherit;
-    std::vector<Row> data;
-    std::vector<Visible> visible;
-    bool searching=false;
-    auto& folds() { return searching?pageState().folded:tree().folded; }
-    std::vector<std::string> slots;
     enum class Sweep { visibility,solo,remove };
     Sweep sweep=Sweep::visibility;
     int sweepFirst=-1,sweepLast=-1;
@@ -314,10 +359,6 @@ private:
     }
     int draggingPart=-1,partDrop=-1,partPressY=0;
     void layerButtons();
-    void editParts(Parts);
-    void addParts(bool fixed);
-    void renamePart(int);
-    void removeParts(const std::vector<std::string>& names);
     int partLabelWidth(int width) const;
     enum class BadgeKind {
         none, boneControl, boneBaked, constraintControl, constraintParam,
@@ -342,19 +383,6 @@ private:
     bool skinsInput(UINT,WPARAM,LPARAM);
     bool constraintsInput(UINT,WPARAM,LPARAM);
     bool bonesInput(UINT,WPARAM,LPARAM);
-    void toggleSlots(const std::vector<std::string>& names);
-    std::vector<ConstraintKey> constraints,toBind,toUnbind;
-    std::vector<std::string> ikControls;
-    std::vector<Target> constraintBones;
-    bool constraintPicked(const Row&) const;
-    void constraintButtons();
-    void selectIKControls();
-    void revealDriver(const Row&);
-    void requestConstraints(bool bind,SaBoneMode mode=SA_BONE_ADDITIVE);
-    std::vector<Target> selected;
-    std::vector<std::string> uncontrolledBones,controlledBones;
-    void requestBoneControls(SaBoneMode mode=SA_BONE_ADDITIVE);
-    std::vector<std::string> skins;
     bool changing=false,searchPending=false;
     HBITMAP buffers[2]{};
     mutable HDC symbolDC=nullptr;
@@ -375,21 +403,10 @@ private:
     LRESULT handle(HWND,UINT,WPARAM,LPARAM);
     void click(Id);
     void select(int row,int x,bool keyboard=false,WPARAM modifiers=0,bool all=false);
-    bool folderRow(int row) const {
-        if (row<0 || row>=int(visible.size())) return false;
-        auto& item=data[visible[row].index];
-        return item.folder() || (constraintPage() && item.parent<0);
-    }
-    void fold(int row);
-    bool listsTarget(const Target& target) const;
-    void rebuild(bool preserve=false);
-    void flatten(bool preserve);
-    void send(Command cmd,std::vector<std::string> names={});
     void resize();
     void layout();
     void syncSearch();
     void typography(int width,int height);
-    void buttons(bool selection=false);
     void paint(HDC);
     void footer(HDC,int width,int top);
     void drawControl(const DRAWITEMSTRUCT&);
@@ -399,5 +416,6 @@ private:
     void icon(HDC,Icon,int x,int y,COLORREF) const;
     int fittedText(HDC,std::wstring_view,RECT,COLORREF,UINT align=DT_LEFT) const;
     void text(HDC,std::wstring_view,RECT,COLORREF,UINT align=DT_LEFT,HFONT face=nullptr) const;
+#endif
 };
 }

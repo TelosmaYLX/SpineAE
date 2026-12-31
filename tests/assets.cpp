@@ -1,5 +1,6 @@
 #include "check.h"
 #include "sae/assets.h"
+#include "sae/entrypoint.h"
 #include <algorithm>
 #include <fstream>
 
@@ -8,7 +9,35 @@ static Header probe(const std::string& text) {
     return identify(reinterpret_cast<const uint8_t*>(text.data()),text.size());
 }
 
-int wmain(int argc, wchar_t** argv) {
+static void imageFormats(const fs::path& dir) {
+    // Never round-trip PNG through premultiplied 8-bit context storage.
+    auto png=dir/fs::u8path("透明🌙.PNG");
+    const std::vector<uint8_t> rgba{251,19,217,0,1,127,93,2,88,54,33,66,0,43,255,255};
+    writePng(png,2,2,rgba.data());
+    for (bool pma:{true,false}) {
+        auto image=decode(png,pma);
+        CHECK(image.width==2 && image.height==2 && image.pma==pma && image.rgba==rgba);
+    }
+    fs::resize_file(png,10);
+    expectError([&]{ decode(png,false); },"透明🌙.PNG");
+    fs::remove(png);
+    // Uncompressed RGB TIFF. Check vertical orientation and component order
+    // in the system decoder, independent of PNG decoding.
+    const uint8_t tiff[]={
+        73,73,42,0,8,0,0,0,10,0,0,1,4,0,1,0,0,0,2,0,0,0,1,1,4,0,1,0,
+        0,0,2,0,0,0,2,1,3,0,3,0,0,0,134,0,0,0,3,1,3,0,1,0,0,0,1,0,
+        0,0,6,1,3,0,1,0,0,0,2,0,0,0,17,1,4,0,1,0,0,0,140,0,0,0,21,1,
+        3,0,1,0,0,0,3,0,0,0,22,1,4,0,1,0,0,0,2,0,0,0,23,1,4,0,1,0,
+        0,0,12,0,0,0,28,1,3,0,1,0,0,0,1,0,0,0,0,0,0,0,8,0,8,0,8,0,
+        255,0,0,0,255,0,0,0,255,255,255,0
+    };
+    auto file=dir/"corners.tif";
+    std::ofstream(file,std::ios::binary).write(reinterpret_cast<const char*>(tiff),sizeof(tiff));
+    const std::vector<uint8_t> corners{255,0,0,255,0,255,0,255,0,0,255,255,255,255,0,255};
+    CHECK(decode(file,false).rgba==corners);
+}
+
+int SAE_MAIN {
     return runTest([&]{
         const auto j = probe("\xef\xbb\xbf \n{\"skeleton\":{\"spine\":\"3.8-from-4.2.43\"}}");
         CHECK(!j.binary && j.version==Version::v38 && j.tag=="3.8-from-4.2.43");
@@ -21,7 +50,8 @@ int wmain(int argc, wchar_t** argv) {
         {
             auto dir=fs::temp_directory_path()/L"sae_test_assets_probe";
             fs::create_directories(dir);
-            auto write=[&](const wchar_t* name,const std::string& text) {
+            imageFormats(dir);
+            auto write=[&](const fs::path& name,const std::string& text) {
                 auto p=dir/name;
                 std::ofstream(p,std::ios::binary) << text;
                 return p;
@@ -50,6 +80,8 @@ int wmain(int argc, wchar_t** argv) {
             for (int i=0;i<4;++i) { red[4*i]=255; red[4*i+3]=255; blue[4*i+2]=255; blue[4*i+3]=255; }
             auto images=dir/L"images";
             fs::create_directories(images);
+            CHECK(extension(fs::u8path("角色.SPiNe"))==".spine");
+            CHECK(spinePath(R"(素材\角色\立绘.PNG)").generic_u8string()=="素材/角色/立绘.PNG");
             writePng(images/L"a.png",2,2,red.data());
             writePng(images/L"b.png",2,2,blue.data());
             auto noisy=dir/L"noise.png";
@@ -63,7 +95,7 @@ int wmain(int argc, wchar_t** argv) {
             writePng(noisy,1,1,samples.data());
             CHECK(!decode(noisy,{}).pma);
             auto looseRig=write(L"multi.json",
-                R"({"skeleton":{"spine":"3.8.99","images":"./images/"},"bones":[{"name":"root"}],)"
+                R"({"skeleton":{"spine":"3.8.99","images":".\\images\\"},"bones":[{"name":"root"}],)"
                 R"("slots":[{"name":"a","bone":"root","attachment":"a"},{"name":"b","bone":"root","attachment":"b"}],)"
                 R"("skins":[{"name":"default","attachments":{"a":{"a":{"width":2,"height":2}},"b":{"b":{"width":2,"height":2}}}}]})");
             auto loaded=loadAsset(looseRig);
@@ -116,7 +148,7 @@ int wmain(int argc, wchar_t** argv) {
             fs::create_directories(stemDir);
             writePng(stemDir/L"unit.png",2,2,red.data());
             std::ofstream(stemDir/L"unit.atlas",std::ios::binary)
-                << "\nunit.png\nsize: 2,2\nfilter: Linear,Linear\npma: true\n"
+                << "\nunit.png\nsize: 2,2\nfilter: Linear,Linear\npma: true\nscale: 0.5\n"
                    "tile\n  bounds: 0,0,2,2\n";
             std::ofstream(stemDir/L"unit$0.json",std::ios::binary)
                 << R"({"skeleton":{"spine":"4.2.43"},"bones":[{"name":"root"}],)"
@@ -124,6 +156,7 @@ int wmain(int argc, wchar_t** argv) {
                    R"("skins":[{"name":"default","attachments":{"s":{"tile":{"width":2,"height":2}}}}]})";
             auto packed=loadAsset(stemDir/L"unit$0.json");
             CHECK(packed.atlas.filename()==L"unit.atlas" && packed.textures.at(0).pma);
+            CHECK(packed.textures[0].sampling.scale==.5f);
             auto fromDir=loadAsset(stemDir);
             CHECK(fromDir.header.version==Version::v42 && fromDir.textures.at(0).pma);
             auto badDir=dir/L"missing_tex";
@@ -140,7 +173,7 @@ int wmain(int argc, wchar_t** argv) {
             auto projectDir=dir/L"projects";
             fs::create_directories(projectDir);
             using namespace std::string_literals;
-            auto project=write(L"projects/工程.SPINE","\xf3\xd8\xa0\xb0\x41\xc1\x44\xcf\x58\xcf\x68\x1b\x23\xa3\x34\x03\x00"s);
+            auto project=write(fs::u8path("projects/工程.SPINE"),"\xf3\xd8\xa0\xb0\x41\xc1\x44\xcf\x58\xcf\x68\x1b\x23\xa3\x34\x03\x00"s);
             CHECK(isSpineData(project) && discover(projectDir)==std::vector<fs::path>{project});
             auto old=write(L"projects/old.spine","\x63\x65\x14\x64\x61\x14\x66\x60\xd7\x64\x04\x00"s);
             CHECK(isSpineData(old) && discover(projectDir).size()==2);
