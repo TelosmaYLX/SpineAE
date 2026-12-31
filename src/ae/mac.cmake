@@ -26,6 +26,7 @@ function(sae_bundle name type folder rpath)
     add_custom_command(OUTPUT "${resource}" BYPRODUCTS "${expanded}"
         COMMAND "${CMAKE_COMMAND}" -E make_directory "${contents}/Resources"
         COMMAND "${XCRUN}" --sdk macosx clang -arch "${mac_arch}" -E -P -x c
+            $<$<BOOL:${SAE_GPU}>:-DSAE_GPU_ENABLED=1>
             -I "${AE_SDK}/Headers" -I "${AE_SDK}/Resources" -I "${CMAKE_CURRENT_BINARY_DIR}"
             "${pipl}" -o "${expanded}"
         COMMAND "${XCRUN}" --sdk macosx Rez -useDF "${expanded}" -o "${resource}"
