@@ -1,9 +1,9 @@
 #include "sae/language.h"
+#include "sae/parallel.h"
 #include "textures.h"
 #include "pixel.h"
 #include <algorithm>
 #include <cstring>
-#include <execution>
 #include <stdexcept>
 
 namespace sae {
@@ -102,7 +102,7 @@ void renderCpu(const Plan& plan,const std::vector<Texture>& textures,Surface s,b
         }
     };
     if (parallel && plan.tiles.size()>=64)
-        std::for_each(std::execution::par,plan.tiles.begin(),plan.tiles.end(),render);
+        parallelForEach(plan.tiles,render);
     else std::for_each(plan.tiles.begin(),plan.tiles.end(),render);
 }
 

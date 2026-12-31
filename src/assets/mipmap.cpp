@@ -1,9 +1,9 @@
 #include "sae/language.h"
+#include "sae/parallel.h"
 #include "internal.h"
 #include <algorithm>
 #include <array>
 #include <cmath>
-#include <execution>
 #include <numeric>
 #include <stdexcept>
 
@@ -106,7 +106,7 @@ void reduce(Texture& tex,size_t src,int pitch,int w,int h,bool pma) {
     if (!sparse && size_t(nw)*nh>=65536) {
         std::vector<int> rows(nh);
         std::iota(rows.begin(),rows.end(),0);
-        std::for_each(std::execution::par,rows.begin(),rows.end(),reduceRow);
+        parallelForEach(rows,reduceRow);
     } else for (int y=0;y<nh;++y) reduceRow(y);
 }
 template<typename T>
