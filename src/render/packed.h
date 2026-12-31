@@ -223,8 +223,10 @@ public:
         std::unique_lock lock(mutex);
         for (auto i=images.begin();i!=images.end();++i) if (i->key==key) {
             auto& image=*i;
-            std::unique_lock use(image.mutex);
-            if (!image.valid) return false;
+            // A different queue may be stalled on this image. Let the caller
+            // redraw without holding the device lock across that GPU wait.
+            std::unique_lock use(image.mutex,std::try_to_lock);
+            if (!use || !image.valid) return false;
             images.splice(images.begin(),images,i);
             lock.unlock();
             if (!read(queue,image,dst,stride)) {image.valid=false;return false;}

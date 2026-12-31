@@ -322,6 +322,9 @@ void cachedFrame(Context& ctx,void* second,Factory make,Block block) {
             started.wait();
             pending=frame.wait_for(std::chrono::milliseconds(150));
             parallel=std::async(std::launch::async,[&] {
+                // A busy cache entry must not stall another queue, even for
+                // the same key. AE can redraw on a cache miss.
+                CHECK(!renderer.restore(key,other,w*16,free));
                 renderer.render(ctx,empty,source->asset(),other,w*16,free);
             });
             ready=parallel.wait_for(std::chrono::seconds(15));
