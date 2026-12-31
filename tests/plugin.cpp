@@ -15,9 +15,168 @@
 #else
 #include <dlfcn.h>
 #endif
+#ifdef SAE_METAL_ENABLED
+#import <Metal/Metal.h>
+#include "effect/effect.h"
+#include "fixture.h"
+#include <cstdlib>
+#endif
 #include <cstring>
 #include <string_view>
 #include <vector>
+
+namespace {
+template<class Main> void checkGPU(Main effectMain,Main viewMain,SPBasicSuite& basic) {
+    static PF_GPUDeviceInfo info{};
+    static PF_GPUDeviceSuite1 gpu{};
+    static PF_WorldSuite2 worlds{};
+    gpu.GetDeviceInfo=[](PF_ProgPtr,A_u_long index,PF_GPUDeviceInfo* result)->PF_Err {
+        if (index!=3) return PF_Err_BAD_CALLBACK_PARAM;
+        *result=info;
+        return PF_Err_NONE;
+    };
+    SPBasicSuite host=basic;
+    host.AcquireSuite=[](const char* name,int32 version,const void** suite)->SPErr {
+        if (!std::strcmp(name,kPFGPUDeviceSuite) && version==kPFGPUDeviceSuiteVersion1) *suite=&gpu;
+        else if (!std::strcmp(name,kPFWorldSuite) && version==kPFWorldSuiteVersion2) *suite=&worlds;
+        else return kSPSuiteNotFoundError;
+        return kSPNoError;
+    };
+    PF_InData in{};
+    auto setup=[&](Main fn,SPBasicSuite& api,PF_GPU_Framework framework,bool enabled=false) {
+        in.pica_basicP=&api;
+        PF_OutData out{};
+        PF_GPUDeviceSetupInput input{framework,3};
+        PF_GPUDeviceSetupOutput output{};
+        PF_GPUDeviceSetupExtra extra{&input,&output};
+        CHECK(fn(PF_Cmd_GPU_DEVICE_SETUP,&in,&out,nullptr,nullptr,&extra)==PF_Err_NONE);
+        CHECK(bool(output.gpu_data)==enabled);
+        CHECK(bool(out.out_flags2&PF_OutFlag2_SUPPORTS_GPU_RENDER_F32)==enabled);
+        return output.gpu_data;
+    };
+    // A missing suite, incomplete device or mismatched API must leave AE on its CPU path.
+    for (auto fn:{effectMain,viewMain}) for (auto framework:{PF_GPU_Framework_OPENCL,PF_GPU_Framework_METAL}) {
+        info={};
+        info.device_framework=framework;
+        info.compatibleB=true;
+        setup(fn,basic,framework);
+        setup(fn,host,framework);
+        info.devicePV=&gpu;
+        setup(fn,host,framework); // Missing queue.
+        info.device_framework=PF_GPU_Framework_NONE;
+        setup(fn,host,framework);
+    }
+#ifdef SAE_METAL_ENABLED
+    @autoreleasepool {
+        static id<MTLDevice> device=MTLCreateSystemDefaultDevice();
+        if (!device) {
+            std::cout<<"No Metal device, checked CPU selection only.\n";
+            return;
+        }
+        info={};
+        info.device_framework=PF_GPU_Framework_METAL;
+        info.devicePV=(__bridge void*)device;
+        static id<MTLCommandQueue> queue=[device newCommandQueue];
+        info.command_queuePV=(__bridge void*)queue;
+        setup(effectMain,host,PF_GPU_Framework_METAL); // Incompatible device.
+        info.compatibleB=true;
+        void* effect=setup(effectMain,host,PF_GPU_Framework_METAL,true);
+        info.command_queuePV=nullptr;
+        setup(viewMain,host,PF_GPU_Framework_METAL); // Even with a warm device cache.
+        queue=[device newCommandQueue];
+        info.command_queuePV=(__bridge void*)queue;
+        void* view=setup(viewMain,host,PF_GPU_Framework_METAL,true);
+
+        // Private AE buffers require staging uploads through the host allocator.
+        static int live=0,liveHost=0,uploads=0;
+        gpu.AllocateDeviceMemory=[](PF_ProgPtr,A_u_long index,size_t n,void** ptr)->PF_Err {
+            if (index!=3) return PF_Err_BAD_CALLBACK_PARAM;
+            *ptr=(__bridge_retained void*)[device newBufferWithLength:n options:MTLResourceStorageModePrivate];
+            if (!*ptr) return PF_Err_OUT_OF_MEMORY;
+            ++live;
+            return PF_Err_NONE;
+        };
+        gpu.FreeDeviceMemory=[](PF_ProgPtr,A_u_long index,void* ptr)->PF_Err {
+            if (index!=3) return PF_Err_BAD_CALLBACK_PARAM;
+            (void)(__bridge_transfer id<MTLBuffer>)ptr;
+            --live;
+            return PF_Err_NONE;
+        };
+        gpu.AllocateHostMemory=[](PF_ProgPtr,A_u_long index,size_t n,void** ptr)->PF_Err {
+            if (index!=3) return PF_Err_BAD_CALLBACK_PARAM;
+            *ptr=std::malloc(n);
+            if (!*ptr) return PF_Err_OUT_OF_MEMORY;
+            ++liveHost;
+            ++uploads;
+            return PF_Err_NONE;
+        };
+        gpu.FreeHostMemory=[](PF_ProgPtr,A_u_long index,void* ptr)->PF_Err {
+            if (index!=3) return PF_Err_BAD_CALLBACK_PARAM;
+            std::free(ptr);
+            --liveHost;
+            return PF_Err_NONE;
+        };
+        static PF_EffectWorld world{};
+        world.width=64;world.height=40;world.rowbytes=68*16;
+        static id<MTLBuffer> pixels=[device newBufferWithLength:world.height*world.rowbytes
+                                                      options:MTLResourceStorageModeShared];
+        CHECK(pixels);
+        gpu.GetGPUWorldData=[](PF_ProgPtr,PF_EffectWorld*,void** data)->PF_Err {
+            *data=(__bridge void*)pixels;
+            return PF_Err_NONE;
+        };
+        worlds.PF_GetPixelFormat=[](const PF_EffectWorld*,PF_PixelFormat* format)->PF_Err {
+            *format=PF_PixelFormat_GPU_BGRA128;
+            return PF_Err_NONE;
+        };
+        PF_SmartRenderCallbacks callbacks{};
+        callbacks.checkout_output=[](PF_ProgPtr,PF_EffectWorld** output)->PF_Err {
+            *output=&world;
+            return PF_Err_NONE;
+        };
+        sae::ae::effect::Frame frame;
+        frame.source=std::make_shared<sae::Source>(fixture());
+        auto player=frame.source->checkout();
+        sae::Playback playback;
+        playback.tracks[0].actions={{0,"move"}};
+        auto pose=player.sample(sae::Timeline(frame.source->rig(),playback),.25);
+        frame.geometry=std::make_shared<sae::ae::effect::Geometry>(pose,sae::Transform{1,0,0,-1,32,20});
+        frame.cacheKey=AEGP_GUID{};
+        auto render=[&](Main fn,void* handle) {
+            PF_SmartRenderInput input{};
+            input.pre_render_data=&frame;
+            input.gpu_data=handle;
+            input.what_gpu=PF_GPU_Framework_METAL;
+            input.device_index=3;
+            input.bitdepth=32;
+            PF_SmartRenderExtra extra{&input,&callbacks};
+            std::memset(pixels.contents,0xff,pixels.length);
+            CHECK(fn(PF_Cmd_SMART_RENDER_GPU,&in,nullptr,nullptr,nullptr,&extra)==PF_Err_NONE);
+            auto data=static_cast<const float*>(pixels.contents);
+            auto center=data+4*(20*68+32);
+            CHECK(data[3]==0 && center[3]==1);
+            CHECK_NEAR(center[0],20.f/255,2.e-5f);
+            CHECK_NEAR(center[1],50.f/255,2.e-5f);
+            CHECK_NEAR(center[2],1.f,2.e-5f);
+        };
+        auto close=[&](Main fn,void* handle) {
+            PF_GPUDeviceSetdownInput input{handle,PF_GPU_Framework_METAL,3};
+            PF_GPUDeviceSetdownExtra extra{&input};
+            CHECK(fn(PF_Cmd_GPU_DEVICE_SETDOWN,&in,nullptr,nullptr,nullptr,&extra)==PF_Err_NONE);
+        };
+        render(effectMain,effect);
+        CHECK(live>0 && uploads>0);
+        close(effectMain,effect);
+        CHECK(live>0); // The view still owns this device's allocations.
+        int before=uploads;
+        render(viewMain,view);
+        CHECK(uploads==before);
+        close(viewMain,view);
+        CHECK(live==0 && liveHost==0);
+    }
+#endif
+}
+}
 
 // Check the shipped module without AE or any extra plug-in search paths.
 int SAE_MAIN {
@@ -216,29 +375,7 @@ int SAE_MAIN {
         auto [viewAngles,viewHidden]=checkSetup(viewMain,false);
         CHECK(viewAngles==2 && viewHidden==2);
 
-        // A CPU-only host or an incomplete OpenCL device must not claim GPU support.
-        static PF_GPUDeviceSuite1 gpuSuite{};
-        gpuSuite.GetDeviceInfo=[](PF_ProgPtr,A_u_long,PF_GPUDeviceInfo* info)->PF_Err {
-            info->compatibleB=true;
-            info->device_framework=PF_GPU_Framework_OPENCL;
-            return PF_Err_NONE;
-        };
-        SPBasicSuite gpuHost=basic;
-        gpuHost.AcquireSuite=[](const char* name,int32 version,const void** suite)->SPErr {
-            if (std::strcmp(name,kPFGPUDeviceSuite) || version!=kPFGPUDeviceSuiteVersion1) return kSPSuiteNotFoundError;
-            *suite=&gpuSuite;
-            return kSPNoError;
-        };
-        for (auto mainFn:{effectMain,viewMain}) for (auto host:{&basic,&gpuHost}) {
-            PF_InData in{};
-            in.pica_basicP=host;
-            PF_OutData out{};
-            PF_GPUDeviceSetupInput input{PF_GPU_Framework_OPENCL,0};
-            PF_GPUDeviceSetupOutput output{};
-            PF_GPUDeviceSetupExtra setup{&input,&output};
-            CHECK(mainFn(PF_Cmd_GPU_DEVICE_SETUP,&in,&out,nullptr,nullptr,&setup)==PF_Err_NONE);
-            CHECK(!output.gpu_data && !(out.out_flags2&PF_OutFlag2_SUPPORTS_GPU_RENDER_F32));
-        }
+        checkGPU(effectMain,viewMain,basic);
 
         // Verify the shipped AEGP console idle hook pauses all host polling and scripting during modal dialogs.
         struct HostMock {

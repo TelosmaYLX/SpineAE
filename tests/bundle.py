@@ -33,11 +33,23 @@ def pipls(file):
             yield number, props
 
 
-def check(package, version, arch, version_header):
+def dependencies(path, arch, core):
+    subprocess.run(["xcrun", "lipo", path, "-verify_arch", arch], check=True)
+    output = subprocess.check_output(["xcrun", "otool", "-L", path], text=True)
+    libs = [line.strip().split(" (compatibility version")[0] for line in output.splitlines()[1:]]
+    for lib in libs:
+        assert lib == "@rpath/" + core.name or lib.startswith(("/usr/lib/", "/System/Library/")), lib
+    return libs
+
+
+def check(package, version, arch, version_header, expected_metal=None):
     defines = dict(line.split()[1:3] for line in version_header.read_text().splitlines()
                    if line.startswith("#define SAE_VERSION_NUMBER "))
     effect_version = struct.pack(">I", int(defines["SAE_VERSION_NUMBER"]))
     core = package / "SpineAE.plugin/Contents/Frameworks/libSpineAECore.dylib"
+    metal = any("/Metal.framework/" in lib for lib in dependencies(core, arch, core))
+    if expected_metal is not None:
+        assert metal == expected_metal, "Metal linkage differs from the build settings"
     code = {"arm64": b"ma64", "x86_64": b"mi64"}[arch]
     for name, kind, entries in (
         ("SpineAEConsole", "AEgx", {16000: ("EntryPointFunc", None)}),
@@ -59,15 +71,14 @@ def check(package, version, arch, version_header):
             if match:
                 assert props[b"eVER"] == effect_version
                 assert props[b"eMNA"] == bytes([len(match)]) + match.encode()
+                flags2, = struct.unpack(">I", props[b"eGL2"])
+                # PF_OutFlag2_SUPPORTS_GPU_RENDER_F32 in AE_Effect.h
+                assert bool(flags2 & (1 << 25)) == metal, (match, hex(flags2), metal)
         binary = contents / "MacOS" / name
         assert os.access(binary, os.X_OK), binary
-        for path in (binary, core):
-            subprocess.run(["xcrun", "lipo", path, "-verify_arch", arch], check=True)
-            libs = subprocess.check_output(["xcrun", "otool", "-L", path], text=True)
-            for line in libs.splitlines()[1:]:
-                lib = line.strip().split(" (compatibility version")[0]
-                assert lib == "@rpath/" + core.name or lib.startswith(("/usr/lib/", "/System/Library/")), lib
+        assert "@rpath/" + core.name in dependencies(binary, arch, core)
 
 
 if __name__ == "__main__":
-    check(Path(sys.argv[1]), sys.argv[2], sys.argv[3], Path(sys.argv[4]))
+    expected = bool(int(sys.argv[5])) if len(sys.argv) > 5 else None
+    check(Path(sys.argv[1]), sys.argv[2], sys.argv[3], Path(sys.argv[4]), expected)

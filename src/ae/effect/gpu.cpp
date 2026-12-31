@@ -17,6 +17,23 @@ struct Device {
     std::shared_ptr<gpu::Renderer> renderer;
 };
 
+// Metal has no contextPV. Its MTLDevice owns the resources, and AE supplies
+// the current MTLCommandQueue separately on each render.
+DeviceKey deviceKey(PF_InData& in,A_u_long index,const PF_GPUDeviceInfo& info) {
+    auto context=info.device_framework==PF_GPU_Framework_METAL?nullptr:info.contextPV;
+    return {in.pica_basicP,index,context,info.device_framework,info.devicePV};
+}
+
+bool available(PF_GPU_Framework framework,const PF_GPUDeviceInfo& info) {
+    if (!info.compatibleB || info.device_framework!=framework) return false;
+    switch (framework) {
+    case PF_GPU_Framework_CUDA: return true; // The default CUDA stream may be null.
+    case PF_GPU_Framework_OPENCL: return info.contextPV && info.devicePV && info.command_queuePV;
+    case PF_GPU_Framework_METAL: return info.devicePV && info.command_queuePV;
+    default: return false;
+    }
+}
+
 class HostMemory final : public gpu::Memory {
     PF_ProgPtr ref;
     A_u_long index;
@@ -30,6 +47,14 @@ public:
         return p;
     }
     void release(void* p) noexcept override { devices->FreeDeviceMemory(ref,index,p); }
+#ifdef SAE_METAL_ENABLED
+    void* allocateHost(size_t bytes) override {
+        void* p=nullptr;
+        if (devices->AllocateHostMemory(ref,index,bytes,&p) || !p) throw std::bad_alloc();
+        return p;
+    }
+    void releaseHost(void* p) noexcept override { devices->FreeHostMemory(ref,index,p); }
+#endif
 };
 }
 
@@ -37,15 +62,14 @@ void gpuSetup(PF_InData& in,PF_OutData& out,PF_GPUDeviceSetupExtra& extra) {
     out.out_flags2=0;
     extra.output->gpu_data=nullptr;
     auto framework=extra.input->what_gpu;
-    if (framework!=PF_GPU_Framework_CUDA && framework!=PF_GPU_Framework_OPENCL) return;
     Suite<PF_GPUDeviceSuite1> api(in.pica_basicP,kPFGPUDeviceSuite,kPFGPUDeviceSuiteVersion1,true);
     if (!api) return;
     try {
         PF_GPUDeviceInfo info{};
         SAE_CHECK(api->GetDeviceInfo(in.effect_ref,extra.input->device_index,&info));
-        if (info.device_framework!=framework || !info.compatibleB) return;
+        if (!available(framework,info)) return;
         auto handle=std::make_unique<Device>();
-        handle->key={in.pica_basicP,extra.input->device_index,info.contextPV,framework,info.devicePV};
+        handle->key=deviceKey(in,extra.input->device_index,info);
         std::lock_guard guard(devicesMutex);
         auto cached=devices.find(handle->key);
         if (cached!=devices.end()) handle->renderer=cached->second.lock();
@@ -58,13 +82,18 @@ void gpuSetup(PF_InData& in,PF_OutData& out,PF_GPUDeviceSetupExtra& extra) {
 #endif
 #ifdef SAE_OPENCL_ENABLED
             case PF_GPU_Framework_OPENCL:
-                if (!info.contextPV || !info.devicePV || !info.command_queuePV) return;
                 handle->renderer=gpu::makeOpenCL(info.contextPV,info.devicePV);
+                break;
+#endif
+#ifdef SAE_METAL_ENABLED
+            case PF_GPU_Framework_METAL:
+                handle->renderer=gpu::makeMetal(info.devicePV);
                 break;
 #endif
             default: return;
             }
-            if (info.contextPV) devices[handle->key]=handle->renderer;
+            if (!handle->renderer) return;
+            if (info.contextPV || framework==PF_GPU_Framework_METAL) devices[handle->key]=handle->renderer;
         }
         extra.output->gpu_data=handle.release();
         out.out_flags2=PF_OutFlag2_SUPPORTS_GPU_RENDER_F32;
@@ -94,6 +123,8 @@ void gpuRender(PF_InData& in,PF_SmartRenderExtra& extra) {
     HostMemory memory(in,extra.input->device_index);
     PF_GPUDeviceInfo info{};
     SAE_CHECK(memory.devices->GetDeviceInfo(in.effect_ref,extra.input->device_index,&info));
+    if (!available(extra.input->what_gpu,info) || deviceKey(in,extra.input->device_index,info)!=handle->key)
+        throw std::runtime_error(tr("GPU 设备不可用","GPU device unavailable"));
     std::vector<SlotTexture> replacements;
     std::vector<PageView> external;
     struct Checkins {
