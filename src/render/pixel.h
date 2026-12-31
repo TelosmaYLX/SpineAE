@@ -220,9 +220,10 @@ SAE_INLINE bool coords(SAE_IN(Triangle) tri,float x,float y,SAE_THREAD float* u,
     if (!inside(w1,c,a)) return false;
     float w2=edge(a,b,x,y);
     if (!inside(w2,a,b)) return false;
-    float inv=1/(w0+w1+w2);
-    *u=(a.u*w0+b.u*w1+c.u*w2)*inv;
-    *v=(a.v*w0+b.v*w1+c.v*w2)*inv;
+    float u0=a.u*w0,u1=b.u*w1,u2=c.u*w2;
+    float v0=a.v*w0,v1=b.v*w1,v2=c.v*w2;
+    *u=(u0+u1+u2)*tri.invArea;
+    *v=(v0+v1+v2)*tri.invArea;
     return true;
 }
 SAE_INLINE void sampleOffset(int count,int sample,SAE_THREAD float* dx,SAE_THREAD float* dy) {

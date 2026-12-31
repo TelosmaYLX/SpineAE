@@ -17,6 +17,19 @@ static std::vector<SaColor> render(const Plan& plan,const std::vector<Texture>& 
     renderCpu(plan,pages,{output.data(),plan.width,plan.height,plan.width*16,Format::rgba32f},parallel);
     return output;
 }
+static void triangleWeights() {
+    Triangle tri{{{0,0,0,0},{0,7,0,1},{13,0,1,0}}};
+    for (int pass=0;pass<2;++pass) {
+        CHECK(prepareTriangle(tri,{}));
+        CHECK(tri.invArea==1.f/91 && tri.v[1].x==13);
+        float u,v;
+        CHECK(raster::coords(tri,3.25f,3.5f,&u,&v));
+        CHECK_NEAR(u,.25f,1e-7f);
+        CHECK_NEAR(v,.5f,1e-7f);
+    }
+    tri.v[2]=tri.v[0];
+    CHECK(!prepareTriangle(tri,{}));
+}
 static void blends() {
     CHECK_NEAR(raster::channel(-.25f,.75f,SA_SOFT_LIGHT,1),-.125f,1e-6);
     auto source=std::make_shared<Source>(blendFixture());
@@ -719,6 +732,7 @@ int SAE_MAIN {
     return runTest([&] {
         if (argc==3 && fs::path(argv[1])=="--blend") return officialBlends(argv[2]);
         pixels();
+        triangleWeights();
         slotTextureReplacement();
         streamed();
         sparseRegions();

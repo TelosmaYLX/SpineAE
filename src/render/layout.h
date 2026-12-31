@@ -14,5 +14,5 @@ typedef char CheckColor[sizeof(SaColor)==16 ? 1 : -1];
 typedef char CheckGroup[sizeof(SaGroup)==48 ? 1 : -1];
 typedef char CheckTile[sizeof(Tile)==12 ? 1 : -1];
 typedef char CheckMaterial[sizeof(Material)==80 ? 1 : -1];
-typedef char CheckTriangle[sizeof(Triangle)==56 ? 1 : -1];
+typedef char CheckTriangle[sizeof(Triangle)==60 ? 1 : -1];
 typedef char CheckDispatch[sizeof(Dispatch)==72 ? 1 : -1];

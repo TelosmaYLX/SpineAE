@@ -40,7 +40,7 @@ namespace sae {
 #define SAE_INIT(x) =x
 #endif
 typedef struct Tile { unsigned start,count,firstFront; } Tile;
-typedef struct Triangle { SaVertex v[3]; unsigned material; float footprint; } Triangle;
+typedef struct Triangle { SaVertex v[3]; unsigned material; float footprint,invArea; } Triangle;
 typedef struct Material { SaColor light,dark; int page,blend,foreground; unsigned group; float amount; SaPatch patch; } Material;
 typedef struct PageView {
 #ifdef __OPENCL_C_VERSION__

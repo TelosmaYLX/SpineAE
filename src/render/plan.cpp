@@ -6,7 +6,7 @@
 namespace sae {
 // Texels covered by one screen pixel. Compute once per transformed triangle,
 // shared by every covered sample and all render backends.
-float textureLod(const SaVertex* v,float area,const SaPatch& patch) {
+static float textureLod(const SaVertex* v,float area,const SaPatch& patch) {
     float du1=(v[1].u-v[0].u)*patch.pageWidth,du2=(v[2].u-v[0].u)*patch.pageWidth;
     float dv1=(v[1].v-v[0].v)*patch.pageHeight,dv2=(v[2].v-v[0].v)*patch.pageHeight;
     auto squared=[&](float a,float b) {
@@ -15,6 +15,18 @@ float textureLod(const SaVertex* v,float area,const SaPatch& patch) {
     };
     auto rho=std::max(squared(v[1].y-v[0].y,v[2].y-v[0].y),squared(v[1].x-v[0].x,v[2].x-v[0].x));
     return rho>1?.5f*std::log2(rho):0;
+}
+
+// Normalize winding once and give every CPU/GPU sample the same rounded
+// reciprocal. A one-ulp difference in UVs is visible on large atlas pages.
+bool prepareTriangle(Triangle& triangle,const SaPatch& patch) {
+    auto& v=triangle.v;
+    float area=(v[1].x-v[0].x)*(v[2].y-v[0].y)-(v[1].y-v[0].y)*(v[2].x-v[0].x);
+    if (!area || !std::isfinite(area)) return false;
+    if (area<0) std::swap(v[1],v[2]);
+    triangle.invArea=1.f/std::fabs(area);
+    triangle.footprint=textureLod(v,area,patch);
+    return true;
 }
 
 Plan::Plan(int w,int h,Options options)
@@ -42,11 +54,7 @@ Projected::Projected(const SaFrame& frame,const Transform& t) {
                 bounds.add(p);
                 v[j]={std::round(p.x*16)*.0625f,std::round(p.y*16)*.0625f,src.u,src.v};
             }
-            float area=(v[1].x-v[0].x)*(v[2].y-v[0].y)-(v[1].y-v[0].y)*(v[2].x-v[0].x);
-            if (area==0 || !std::isfinite(area)) continue;
-            if (area<0) std::swap(v[1],v[2]);
-            triangle.footprint=textureLod(v,area,packet.patch);
-            triangles.push_back(triangle);
+            if (prepareTriangle(triangle,packet.patch)) triangles.push_back(triangle);
         }
         draws.push_back({packet,bounds,first,uint32_t(triangles.size())-first});
     }

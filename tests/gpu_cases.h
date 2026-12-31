@@ -27,12 +27,13 @@ void comparePadded(Context& ctx,const Plan& plan,const Asset& asset,Draw draw,
     ctx.release(dst);
     renderCpu(plan,asset.textures,{cpu.data(),w,h,w*16,Format::rgba32f},false,external);
     float peak=0;
+    int worstX=0,worstY=0;
     for (int y=0;y<h;++y) {
         for (int x=0;x<w;++x) {
             auto a=cpu[y*w+x],b=gpu[y*pitch+x];
             for (float e:{a.r-b.b,a.g-b.g,a.b-b.r,a.a-b.a}) {
                 CHECK(std::isfinite(e));
-                peak=std::max(peak,std::abs(e));
+                if (std::abs(e)>peak) {peak=std::abs(e);worstX=x;worstY=y;}
             }
         }
         for (int x=w;x<pitch;++x) {
@@ -40,7 +41,9 @@ void comparePadded(Context& ctx,const Plan& plan,const Asset& asset,Draw draw,
             CHECK(p.r==-9 && p.g==-9 && p.b==-9 && p.a==-9);
         }
     }
-    std::cout<<w<<"x"<<h<<" AA"<<plan.settings.samples<<" peak="<<peak<<std::endl;
+    std::cout<<w<<"x"<<h<<" AA"<<plan.settings.samples<<" peak="<<peak;
+    if (peak>0) std::cout<<" at "<<worstX<<","<<worstY;
+    std::cout<<std::endl;
     CHECK(peak<=2e-5f);
 }
 
