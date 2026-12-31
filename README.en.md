@@ -5,6 +5,7 @@
 **Native C++ Spine Animation Renderer & Dockable Console Plugin for Adobe After Effects**
 
 [![Platform](https://img.shields.io/badge/Platform-Windows%20x64-0078D6?logo=windows&logoColor=white)](#requirements)
+[![macOS build](https://github.com/TelosmaYLX/SpineAE/actions/workflows/macos.yml/badge.svg?branch=main&event=push)](https://github.com/TelosmaYLX/SpineAE/actions/workflows/macos.yml?query=branch%3Amain)
 [![Spine](https://img.shields.io/badge/Spine-3.5%20--%205.0-FF6F00)](#supported-spine-versions)
 [![Renderer](https://img.shields.io/badge/Renderer-CPU%20%2B%20CUDA%20%2B%20OpenCL%20%2B%20Metal-3572A5)](#key-features)
 [![License](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
@@ -68,7 +69,7 @@ See [macOS](#macos) for Mac setup. The following requirements apply to the Windo
 
 ### Installing the Plugin
 
-Download the plug-in from [Releases](https://github.com/TelosmaYLX/SpineAE/releases).
+Download the Windows plug-in from [Releases](https://github.com/TelosmaYLX/SpineAE/releases). See [macOS](#macos) for Mac development builds.
 
 **Using the installer**
 
@@ -123,7 +124,9 @@ This repository does not vendor proprietary SDKs or upstream Spine runtime sourc
 
 ### macOS
 
-The default deployment target is macOS 14. Choose the arm64 or x86_64 DMG for your Mac. Copy the entire `SpineAE` folder into the After Effects `Plug-ins/` folder and restart AE. Development images contain ad hoc signed plug-ins without Apple notarization.
+The default deployment target is macOS 14. Sign in to GitHub, open a successful [macOS build on main](https://github.com/TelosmaYLX/SpineAE/actions/workflows/macos.yml?query=branch%3Amain) and download the DMG under **Artifacts**. Match the AE process architecture. Choose `arm64` for native Apple Silicon or `x86_64` for Intel. Artifacts are available for 14 days.
+
+Quit AE, copy the entire `SpineAE` folder into the After Effects `Plug-ins/` folder and restart AE. Keep the two bundles together. Development builds are signed ad hoc and have not been notarized by Apple.
 
 Choose Mercury GPU Acceleration (Metal) under Project Settings → Video Rendering and Effects to enable Metal for both the main and split-layer effects. Software Only and failed device setup use the multi-threaded CPU renderer.
 
@@ -143,15 +146,19 @@ On a Mac with a Metal device, run `ctest --test-dir build-mac -R '^metal$' -V` t
 
 Distribution builds verify a CPU-only plug-in first and then enable Metal in the same build tree. Both passes test loading, signatures and the full PiPL effect flags. CI requires the sample comparisons to run on a Metal device before packaging. The mounted DMG goes through the same bundle checks, including a byte-for-byte comparison with the compiled shader library.
 
-[GitHub Actions](.github/workflows/macos.yml) runs `./build.sh` and `./tools/package_mac.sh` on Apple Silicon and Intel runners. Maintainers with permission to use the Mac SDK can provision a repository once with Python 3.10 or later and an authenticated GitHub CLI. Replace `OWNER/REPO` with the intended repository.
+The [GitHub Actions workflow](.github/workflows/macos.yml) runs natively on both Apple Silicon and Intel.
+
+- Pull requests targeting `main` run `./build.sh -DSAE_BUILD_AE=OFF -DSAE_METAL=ON` to test the core libraries and Metal without the private SDK. Manual runs on other branches or tags use the same checks.
+- Each push or merge to `main` runs `./build.sh` and `./tools/package_mac.sh`. Each runner mounts the DMG and loads the plug-ins in reverse order before uploading the verified image. To rebuild, select `main` under **Actions → macOS plug-ins → Run workflow**.
+- If a runner times out in the queue, rerun just the failed job. CI uses mock AE suites. Verify previews and exports in After Effects as described above.
+
+Maintainers with permission to use the Mac SDK can provision a repository once with Python 3.10 or later and an authenticated GitHub CLI. Replace `OWNER/REPO` with the intended repository.
 
 ```sh
 python3 tools/mac_sdk.py upload docs/AfterEffectsSDK_27.0_mac/Examples --repo OWNER/REPO
 ```
 
-The script verifies the 27.0.0 headers and Rez resources and stores them in five encrypted Actions secrets (`AE_MAC_SDK_1` to `AE_MAC_SDK_5`). Each build restores them in a temporary directory and checks their SHA-256. There is no download URL to renew. Only use these secrets in trusted workflows. The SDK stays out of Git, dependency caches and disk images.
-
-Push to `feature/macos-plugin` to start a build. Manual dispatch is available once the workflow is on the default branch. After testing, each runner creates and mounts a DMG to verify signatures, resources, execute permissions and loading in reverse order. Pick the image matching the AE process architecture. Copy the entire `SpineAE` folder to AE's `Plug-ins/`. The image includes licenses. The runner tests the entry points with mock host suites. Test actual interactions and rendering in AE as described above.
+The script verifies the 27.0.0 headers and Rez resources and stores them in five encrypted Actions secrets (`AE_MAC_SDK_1` to `AE_MAC_SDK_5`). Only builds on `main` restore the SDK in a temporary directory and verify its SHA-256. The SDK stays out of Git, dependency caches and disk images.
 
 ### Windows x64
 

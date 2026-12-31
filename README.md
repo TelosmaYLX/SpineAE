@@ -5,6 +5,7 @@
 **Adobe After Effects 原生 C++ Spine 动画渲染效果与停靠式控制台插件**
 
 [![Platform](https://img.shields.io/badge/Platform-Windows%20x64-0078D6?logo=windows&logoColor=white)](#系统要求)
+[![macOS 构建](https://github.com/TelosmaYLX/SpineAE/actions/workflows/macos.yml/badge.svg?branch=main&event=push)](https://github.com/TelosmaYLX/SpineAE/actions/workflows/macos.yml?query=branch%3Amain)
 [![Spine](https://img.shields.io/badge/Spine-3.5%20--%205.0-FF6F00)](#支持的-spine-版本)
 [![Renderer](https://img.shields.io/badge/Renderer-CPU%20%2B%20CUDA%20%2B%20OpenCL%20%2B%20Metal-3572A5)](#核心特性)
 [![License](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
@@ -68,7 +69,7 @@ Mac 环境见 [macOS 构建与安装](#macos)。以下为 Windows 发行版要�
 
 ### 安装插件
 
-从 [Releases](https://github.com/TelosmaYLX/SpineAE/releases) 下载插件。
+Windows 版从 [Releases](https://github.com/TelosmaYLX/SpineAE/releases) 下载。Mac 开发版见 [macOS 安装与验证](#macos)。
 
 **使用安装程序**
 
@@ -123,7 +124,9 @@ Mac 环境见 [macOS 构建与安装](#macos)。以下为 Windows 发行版要�
 
 ### macOS
 
-默认部署目标为 macOS 14。按 Mac 架构选择 arm64 或 x86_64 的 DMG，将镜像内整个 `SpineAE` 文件夹复制到 AE 的 `Plug-ins/` 后重启。开发版使用临时签名，未经 Apple 公证。
+默认部署目标为 macOS 14。登录 GitHub，在 [main 的 macOS 构建记录](https://github.com/TelosmaYLX/SpineAE/actions/workflows/macos.yml?query=branch%3Amain) 打开一次成功的构建，从 **Artifacts** 下载与 AE 进程架构一致的 DMG。Apple Silicon 原生运行选 `arm64`，Intel 选 `x86_64`。构建产物保留 14 天。
+
+退出 AE，将镜像内整个 `SpineAE` 文件夹复制到 AE 的 `Plug-ins/` 后重新启动。保留两个插件的相对位置。开发版使用临时签名，未经 Apple 公证。
 
 在 AE「项目设置 → 视频渲染和效果」中选择「Mercury GPU 加速 (Metal)」，主效果和分层效果均可用 Metal 渲染。选择软件渲染或设备初始化失败时使用多线程 CPU。
 
@@ -143,15 +146,19 @@ Mac 环境见 [macOS 构建与安装](#macos)。以下为 Windows 发行版要�
 
 分发构建先验证纯 CPU 插件，再在同一目录启用 Metal 重建。两次都检查插件加载、签名和完整的 PiPL 效果标志。CI 必须在 Metal 设备上运行样例对照，才会打包 DMG。挂载镜像后再次检查插件，并与本次编译的着色器库逐字节核对。
 
-[GitHub Actions](.github/workflows/macos.yml) 在 Apple Silicon 和 Intel 运行器上分别执行 `./build.sh` 和 `./tools/package_mac.sh`。维护者只需为仓库配置一次 Mac SDK。确认拥有 SDK 使用权限后，用已登录的 GitHub CLI 和 Python 3.10 以上运行以下命令，将仓库名换成自己的目标仓库。
+[GitHub Actions 工作流](.github/workflows/macos.yml) 在 Apple Silicon 和 Intel 上分别进行原生验证。
+
+- 向 `main` 提交 PR 时，两个架构均执行 `./build.sh -DSAE_BUILD_AE=OFF -DSAE_METAL=ON`，验证核心库和 Metal，无需私有 SDK。手动选择其他分支或标签时执行相同检查。
+- 每次推送或合并到 `main` 都会运行 `./build.sh` 和 `./tools/package_mac.sh`。挂载 DMG 后，以相反顺序加载两个插件。只有验证通过的镜像才会上传。需要重新生成时，在 **Actions → macOS plug-ins → Run workflow** 选择 `main`。
+- 如果运行器排队超时，可在对应记录中只重试失败的任务。CI 使用模拟 AE 套件，实际预览和导出仍需在 AE 内验收。
+
+维护者只需为仓库配置一次 Mac SDK。确认拥有 SDK 使用权限后，用已登录的 GitHub CLI 和 Python 3.10 以上运行以下命令，将仓库名换成自己的目标仓库。
 
 ```sh
 python3 tools/mac_sdk.py upload docs/AfterEffectsSDK_27.0_mac/Examples --repo OWNER/REPO
 ```
 
-脚本校验 27.0.0 版头文件和 Rez 资源，将其写入五个加密的 Actions Secrets（`AE_MAC_SDK_1` 至 `AE_MAC_SDK_5`）。构建时在临时目录还原并复核 SHA-256，无需保留下载链接。只允许可信工作流使用这些 Secret。SDK 不进入 Git、依赖缓存或分发镜像。
-
-推送到 `feature/macos-plugin` 会触发构建。工作流进入默认分支后也可手动运行。每个架构通过测试后生成一个 DMG，重新挂载镜像，检查签名、资源、执行权限和两个插件的加载顺序。选择与 AE 进程架构相同的镜像，将其中整个 `SpineAE` 目录复制到 AE 的 `Plug-ins/`。镜像附带许可文件。托管运行器通过模拟宿主套件验证入口，AE 内的实际操作和渲染仍需按上一步验收。
+脚本校验 27.0.0 版头文件和 Rez 资源，将其写入五个加密的 Actions Secrets（`AE_MAC_SDK_1` 至 `AE_MAC_SDK_5`）。工作流仅在 `main` 构建时将 SDK 还原到临时目录并复核 SHA-256。SDK 不进入 Git、依赖缓存或分发镜像。
 
 ### Windows x64
 
