@@ -8,7 +8,9 @@ int main() {
     return runTest([] {
         // One BMP code unit, one surrogate pair and a decomposed accent.
         const std::string title=u8"骨\U0001F9B4e\u0301";
-        auto text=unicode(wide(title));
+        auto decoded=sae::ae::wide(title); // MacTypes.h also declares a global type named wide.
+        CHECK(utf8(decoded)==title);
+        auto text=unicode(decoded);
         CHECK(text.size()==5);
         CHECK(text.c_str()[1]==0xd83e && text.c_str()[2]==0xddb4);
         CHECK(text.c_str()[5]==0);
