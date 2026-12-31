@@ -6,7 +6,7 @@
 
 [![Platform](https://img.shields.io/badge/Platform-Windows%20x64-0078D6?logo=windows&logoColor=white)](#requirements)
 [![Spine](https://img.shields.io/badge/Spine-3.5%20--%205.0-FF6F00)](#supported-spine-versions)
-[![Renderer](https://img.shields.io/badge/Renderer-CPU%20%2B%20CUDA%20%2B%20OpenCL-3572A5)](#key-features)
+[![Renderer](https://img.shields.io/badge/Renderer-CPU%20%2B%20CUDA%20%2B%20OpenCL%20%2B%20Metal-3572A5)](#key-features)
 [![License](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 
 [简体中文](README.md) | **English**
@@ -17,11 +17,11 @@
 
 ---
 
-**SpineAE** is a native Adobe After Effects plugin that bundles an **AEIO footage importer**, a **CPU, CUDA and OpenCL rendering effect**, and a **native dockable console panel**. It statically links the official Spine runtimes across nine version lines (**3.5 through 5.0**), detects the skeleton version automatically from file headers, and supports mixing different Spine versions (`.json`, `.skel`, `.bytes`) within the same composition.
+**SpineAE** is a native Adobe After Effects plugin that bundles an **AEIO footage importer**, a **GPU/CPU rendering effect**, and a **native dockable console panel**. It statically links the official Spine runtimes across nine version lines (**3.5 through 5.0**), detects the skeleton version automatically from file headers, and supports mixing different Spine versions (`.json`, `.skel`, `.bytes`) within the same composition.
 
 ---
 
-> The Windows x64 release ships as `SpineAE.aex`. The [macOS port](#macos) builds from source with CPU rendering. Validation in After Effects 2027 on a Mac is pending.
+> The Windows x64 release ships as `SpineAE.aex`. The [macOS port](#macos) supports Metal and multi-threaded CPU rendering. Validation in After Effects 2027 on a Mac is pending.
 
 ## Key Features
 
@@ -31,7 +31,7 @@
 - **Baking & Keyframe Reduction**: Bake bones and point attachments to standard AE Nulls (with 3D and arbitrary parent-chain coordinate conversion), or bake path/clipping attachments to AE Shape Layers or Masks. Supports AE Work Area scoping and automatic redundant keyframe reduction.
 - **Draw-Order Layer Splitting & Slot Texture Replacement**: Dynamically split characters by draw depth or extract non-adjacent slots into fixed layers. Replace textures on up to 8 slots per master layer using **Inherit Mesh**, **Free**, or **Adaptive Mesh** modes with independent keyframeable transforms.
 - **Physics Simulation & Layer Motion Inertia**: Full Spine 4.2+ physics support, continuous physics across hard cuts, AE layer/parent/expression motion inertia, keyframeable additive wind & gravity, and warm-up by cycle count.
-- **High-Fidelity Rendering & Color Management**: Unified rasterization across multi-threaded CPU, CUDA and OpenCL backends, 8/16/32-bit float support, Multi-Frame Rendering (MFR), per-region trilinear mipmaps, ICC & OpenColorIO (OCIO) working spaces, Spine 5.0 blend modes & nested combine groups, and loop frame caching.
+- **High-Fidelity Rendering & Color Management**: Unified rasterization across multi-threaded CPU, CUDA, OpenCL and Metal backends, 8/16/32-bit float support, Multi-Frame Rendering (MFR), per-region trilinear mipmaps, ICC & OpenColorIO (OCIO) working spaces, Spine 5.0 blend modes & nested combine groups, and loop frame caching.
 - **Production & Render Farm Ready**: Native AE **Collect Files** integration, project-wide asset audit & batch relink, lossless reload/replace with interactive conflict mapping, event markers & audio layer arrangement, and headless `aerender` support.
 - **Bilingual UI & DPI Scaling**: Switch between English and Simplified Chinese with 80%–150% UI scaling.
 
@@ -123,15 +123,23 @@ This repository does not vendor proprietary SDKs or upstream Spine runtime sourc
 
 ### macOS
 
-The default deployment target is macOS 14. Build one architecture at a time, arm64 or x86_64. The port uses multi-threaded CPU rendering. Metal is currently unsupported. Run the build in a graphical Mac login session.
+The default deployment target is macOS 14. Choose the arm64 or x86_64 DMG for your Mac. Copy the entire `SpineAE` folder into the After Effects `Plug-ins/` folder and restart AE. Development images contain ad hoc signed plug-ins without Apple notarization.
 
-1. Install Xcode with `Rez`, Git, Python 3.10 or later, CMake 3.23 or later, and Ninja.
+Choose Mercury GPU Acceleration (Metal) under Project Settings → Video Rendering and Effects to enable Metal for both the main and split-layer effects. Software Only and failed device setup use the multi-threaded CPU renderer.
+
+To build from source, follow these steps in a graphical Mac login session.
+
+1. Install Xcode with `Rez`, Git, Python 3.10 or later, CMake 3.23 or later, and Ninja. If Xcode 26 lacks the [Metal compiler](https://developer.apple.com/documentation/xcode/downloading-and-installing-additional-xcode-components), run `xcodebuild -downloadComponent MetalToolchain`.
 2. Download the Mac SDK from [Adobe Developer](https://developer.adobe.com/after-effects/). Place the extracted `AfterEffectsSDK` directory at `docs/AfterEffectsSDK_27.0_mac/` with `Examples/Headers/AE_Effect.h` directly below it. Alternatively, set `AE_SDK` to the SDK root or its `Examples` directory. Keep the SDK out of Git.
 3. Run `./build.sh` from the repository root. It fetches missing runtime snapshots and samples, builds the dependencies and plug-ins, signs locally and runs CTest. Tests cover loading both bundles, PiPL and signature verification, the AppKit panel in both languages, the nine runtime lines and image decoding. For incremental builds, run `cmake --build build-mac --target SpineAE`.
 4. Copy the entire `dist/SpineAE/` folder into the target After Effects `Plug-ins/` folder and restart AE. Keep `SpineAEConsole.plugin` and `SpineAE.plugin` together. The console registers the AEGP and AEIO importer. The effect bundle contains both effects and the private library shared by the pair. Include `dist/licenses/` when distributing. The default ad hoc signature is for development. The script does not notarize.
 5. In a new empty project, run the [macOS host check](tests/host/macos.jsx) to test binary footage imports and effect registration. Open Window → SpineAE and import a rig with a non-ASCII path. Check docking, bone picking, clip dragging, undo and redo, split layers, playback and project reopening. Use trackpad zoom and the context or More menus for timeline edits.
 
+Metal is enabled by default. Use `./build.sh -DSAE_METAL=OFF` for a CPU-only build or `./build.sh -DSAE_METAL=ON` to re-enable Metal. CMake remembers the setting.
+
 #### Testing macOS distribution images
+
+On a Mac with a Metal device, run `ctest --test-dir build-mac -R '^metal$' -V` to compare GPU and CPU output and test caching, cross-queue synchronization and memory pressure. Without a device, CTest skips this test. The build still verifies the embedded shader library, both kernel entry points and the effects' PiPL flags. In AE 2027, switch the same project between Metal and Software Only. Compare previews and exports with split layers, replacement layers and blend groups at 8, 16 and 32 bpc.
 
 [GitHub Actions](.github/workflows/macos.yml) runs `./build.sh` and `./tools/package_mac.sh` on Apple Silicon and Intel runners. Maintainers with permission to use the Mac SDK can provision a repository once with Python 3.10 or later and an authenticated GitHub CLI. Replace `OWNER/REPO` with the intended repository.
 
@@ -209,7 +217,7 @@ SpineAE/
 │   ├── time/             # Speed curve integration, multi-track timeline & event evaluation
 │   ├── runtime/          # Symbol-isolated static adapters for Spine 3.5–5.0
 │   ├── engine/           # Version routing, read-only asset cache, concurrent evaluation & geometry
-│   ├── render/           # Unified triangle rasterizer (multi-threaded CPU, CUDA, OpenCL)
+│   ├── render/           # Unified triangle rasterizer (multi-threaded CPU, CUDA, OpenCL, Metal)
 │   └── ae/
 │       ├── model/        # Parameter table, name-based bindings & panel state (no AE SDK)
 │       ├── shared/       # AE suite wrappers, text encoding & memory handle helpers

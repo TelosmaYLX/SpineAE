@@ -6,7 +6,7 @@
 
 [![Platform](https://img.shields.io/badge/Platform-Windows%20x64-0078D6?logo=windows&logoColor=white)](#系统要求)
 [![Spine](https://img.shields.io/badge/Spine-3.5%20--%205.0-FF6F00)](#支持的-spine-版本)
-[![Renderer](https://img.shields.io/badge/Renderer-CPU%20%2B%20CUDA%20%2B%20OpenCL-3572A5)](#核心特性)
+[![Renderer](https://img.shields.io/badge/Renderer-CPU%20%2B%20CUDA%20%2B%20OpenCL%20%2B%20Metal-3572A5)](#核心特性)
 [![License](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 
 **简体中文** | [English](README.en.md)
@@ -21,7 +21,7 @@
 
 ---
 
-> Windows x64 版交付 `SpineAE.aex`。macOS 移植版需[从源码构建](#macos)，使用多线程 CPU 渲染，尚待 Mac 端 AE 2027 实机验收。
+> Windows x64 版交付 `SpineAE.aex`。[macOS 版](#macos) 支持 Metal 和多线程 CPU 渲染，尚待 Mac 端 AE 2027 实机验收。
 
 ## 核心特性
 
@@ -31,7 +31,7 @@
 - **逐帧烘焙与自动精简**：一键将骨骼或点附件轨迹烘焙为标准 AE 空对象（支持 3D 与父级坐标系换算）、将路径与裁剪附件烘焙为形状图层或蒙版路径，支持仅烘焙工作区及自动精简冗余关键帧。
 - **绘制顺序拆层与插槽贴图替换**：按深度动态拆层或固定提取不相邻插槽；单层最多支持 8 个插槽的动态贴图替换（支持「继承原网格」「自由替换」「自适应网格」三种模式及独立变换关键帧）。
 - **物理模拟与外部运动惯性**：支持 Spine 4.2+ 物理约束、硬切连续物理、AE 图层 / 父级链 / 表达式运动驱动惯性、附加风力 / 重力关键帧与按循环次数预热。
-- **高保真渲染与色彩管理**：CPU、CUDA 和 OpenCL 共享光栅化算法，支持 8 / 16 / 32 位浮点、多帧渲染（MFR）、独立区域三线性 Mipmap、ICC 与 OpenColorIO（OCIO）工作空间、Spine 5.0 扩展混合模式与嵌套合并组，以及循环帧复用缓存。
+- **高保真渲染与色彩管理**：CPU、CUDA、OpenCL 和 Metal 共享光栅化算法，支持 8 / 16 / 32 位浮点、多帧渲染（MFR）、独立区域三线性 Mipmap、ICC 与 OpenColorIO（OCIO）工作空间、Spine 5.0 扩展混合模式与嵌套合并组，以及循环帧复用缓存。
 - **完整生产工作流**：原生对接 AE「收集文件」、全工程素材检查与批量重定位、带冲突解决的无损素材重载 / 替换、事件标记写入与音效图层自动排布、完整支持 `aerender` 渲染节点。
 - **中英文双语与界面缩放**：支持简体中文与 English 切换，提供 80%–150% 独立界面缩放。
 
@@ -123,15 +123,23 @@ Mac 环境见 [macOS 构建与安装](#macos)。以下为 Windows 发行版要�
 
 ### macOS
 
-以 AE 2027 为验收基线，默认部署目标为 macOS 14。每次构建生成当前架构的插件，支持选择 arm64 或 x86_64。渲染使用多线程 CPU，暂未接入 Metal。以下命令在 Mac 的图形登录会话中执行。
+默认部署目标为 macOS 14。按 Mac 架构选择 arm64 或 x86_64 的 DMG，将镜像内整个 `SpineAE` 文件夹复制到 AE 的 `Plug-ins/` 后重启。开发版使用临时签名，未经 Apple 公证。
 
-1. 安装 Xcode（含 `Rez`）、Git、Python 3.10 以上、CMake 3.23 以上及 Ninja。
+在 AE「项目设置 → 视频渲染和效果」中选择「Mercury GPU 加速 (Metal)」，主效果和分层效果均可用 Metal 渲染。选择软件渲染或设备初始化失败时使用多线程 CPU。
+
+从源码构建时，请在 Mac 的图形登录会话中执行以下步骤。
+
+1. 安装 Xcode（含 `Rez`）、Git、Python 3.10 以上、CMake 3.23 以上及 Ninja。若 Xcode 26 缺少 [Metal 编译工具](https://developer.apple.com/documentation/xcode/downloading-and-installing-additional-xcode-components)，运行 `xcodebuild -downloadComponent MetalToolchain`。
 2. 从 [Adobe Developer](https://developer.adobe.com/after-effects/) 获取 Mac 版 SDK。将解压出的 `AfterEffectsSDK` 目录改名为 `AfterEffectsSDK_27.0_mac` 并放入 `docs/`，确认存在 `docs/AfterEffectsSDK_27.0_mac/Examples/Headers/AE_Effect.h`。也可设置 `AE_SDK` 指向 SDK 根目录或 `Examples`。SDK 不提交到 Git。
 3. 在仓库根目录执行 `./build.sh`。脚本按版本清单补齐运行库与样例，构建依赖和插件，使用本地临时签名并运行 CTest。测试包含双包加载、PiPL 与签名、两种语言的 AppKit 面板、九版素材及图像解码。已有源码时可用 `cmake --build build-mac --target SpineAE` 增量构建两个包。
 4. 测试通过后将整个 `dist/SpineAE/` 复制到目标 After Effects 的 `Plug-ins/`，重启 AE。保留同目录的 `SpineAEConsole.plugin` 和 `SpineAE.plugin`，前者注册 AEGP 和 AEIO，后者提供主效果、分层效果和双方共用的动态库。分发时附带 `dist/licenses/`。本地签名仅用于开发，脚本不做公证。
 5. 新建空工程，运行 [macOS 宿主检查脚本](tests/host/macos.jsx)，检查各版二进制素材导入和两个效果的注册。再从「窗口 → SpineAE」打开控制台，导入带中文路径的骨架，检查停靠、骨骼拾取、片段拖动、撤销重做、分层、连续预览和保存重开。时间轴支持触控板缩放，部分编辑命令在右键或「更多」菜单中。
 
+默认启用 Metal。纯 CPU 构建用 `./build.sh -DSAE_METAL=OFF`，恢复用 `./build.sh -DSAE_METAL=ON`。CMake 会记住该选项。
+
 #### macOS 构建与分发测试
+
+在有 Metal 设备的 Mac 上用 `ctest --test-dir build-mac -R '^metal$' -V` 复测 GPU 与 CPU 输出、缓存、跨队列同步和内存不足时的回退。没有设备时该项标记为跳过，构建仍校验内嵌着色器库、两个内核入口和效果的 PiPL 标志。AE 2027 实机验收时，在同一工程切换 Metal 和软件渲染，对比 8、16、32 bpc 下分层、替换图层和混合组的预览及导出。
 
 [GitHub Actions](.github/workflows/macos.yml) 在 Apple Silicon 和 Intel 运行器上分别执行 `./build.sh` 和 `./tools/package_mac.sh`。维护者只需为仓库配置一次 Mac SDK。确认拥有 SDK 使用权限后，用已登录的 GitHub CLI 和 Python 3.10 以上运行以下命令，将仓库名换成自己的目标仓库。
 
@@ -209,7 +217,7 @@ SpineAE/
 │   ├── time/             # 变速曲线积分、多轨时间轴与事件求值
 │   ├── runtime/          # 按版本符号隔离的 Spine 3.5–5.0 静态适配器
 │   ├── engine/           # 版本路由、只读资产缓存、并发求值上下文与几何变换
-│   ├── render/           # 统一三角形绘制管线（多线程 CPU、CUDA、OpenCL）
+│   ├── render/           # 统一三角形绘制管线（多线程 CPU、CUDA、OpenCL、Metal）
 │   └── ae/
 │       ├── model/        # 参数表、名称持久化绑定与面板视图状态（无 AE SDK 依赖）
 │       ├── shared/       # AE 套件封装、编码与内存句柄工具
