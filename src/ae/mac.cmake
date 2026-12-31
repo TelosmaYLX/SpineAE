@@ -5,7 +5,7 @@ set(frameworks "${package}/SpineAE.plugin/Contents/Frameworks")
 set(SAE_SIGN_IDENTITY "-" CACHE STRING "macOS code signing identity (- for local ad hoc signing)")
 find_program(XCRUN xcrun REQUIRED)
 find_program(CODESIGN codesign REQUIRED)
-# CTest and the mounted DMG must match the same build, including CPU-only builds.
+# CTest and the extracted ZIP must match the same build, including CPU-only builds.
 file(GENERATE OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/shared/metal-library.txt" CONTENT "${SAE_METALLIB}")
 # A generator expression keeps multi-config generators from inserting an extra
 # Debug/Release directory between the bundle and its Mach-O files.
