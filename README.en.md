@@ -17,13 +17,15 @@
 
 ---
 
-**SpineAE** is a native Windows x64 single-file plugin (`SpineAE.aex`) for Adobe After Effects that bundles an **AEIO footage importer**, a **CPU, CUDA and OpenCL rendering effect**, and a **native dockable console panel**. It statically links the official Spine runtimes across nine version lines (**3.5 through 5.0**), detects the skeleton version automatically from file headers, and supports mixing different Spine versions (`.json`, `.skel`, `.bytes`) within the same composition.
+**SpineAE** is a native Adobe After Effects plugin that bundles an **AEIO footage importer**, a **CPU, CUDA and OpenCL rendering effect**, and a **native dockable console panel**. It statically links the official Spine runtimes across nine version lines (**3.5 through 5.0**), detects the skeleton version automatically from file headers, and supports mixing different Spine versions (`.json`, `.skel`, `.bytes`) within the same composition.
 
 ---
 
+> The Windows x64 release ships as `SpineAE.aex`. The [macOS port](#macos) builds from source with CPU rendering. Validation in After Effects 2027 on a Mac is pending.
+
 ## Key Features
 
-- **Nine Spine Runtimes in One File**: Native support for Spine **3.5, 3.6, 3.7, 3.8, 4.0, 4.1, 4.2, 4.3, and 5.0**. Automatically detects JSON and binary skeletons by content and routes them to isolated static adapters. Ships as a single `SpineAE.aex` with no runtime DLL extraction.
+- **Nine Spine Runtimes**: Native support for Spine **3.5, 3.6, 3.7, 3.8, 4.0, 4.1, 4.2, 4.3, and 5.0**. Automatically detects JSON and binary skeletons by content and routes them to isolated static adapters. The Windows version ships as a single `SpineAE.aex` with no runtime DLL extraction.
 - **6-Track Animation Sequencer**: Main track + 5 overlay tracks, overwrite/additive blending, automatic overlap & manual transitions, auto-snapping & main-track gap snapping, cycle-stepped trimming, per-clip speed / trim-in / fade-out / flip, floating wide timeline window, and full integration with After Effects Undo/Redo.
 - **Viewport Gizmos & Rig Controllers**: Renders bones, labels, clipping polygons, paths, and point attachments directly in the AE Composition Viewer (zero extra layers, excluded from final render). Supports viewport picking, world/local bone transform handles with live preview, AE Null controllers for bones & IK, sliders, path & transform constraints, and AE Mask-driven Spine path constraints.
 - **Baking & Keyframe Reduction**: Bake bones and point attachments to standard AE Nulls (with 3D and arbitrary parent-chain coordinate conversion), or bake path/clipping attachments to AE Shape Layers or Masks. Supports AE Work Area scoping and automatic redundant keyframe reduction.
@@ -53,6 +55,8 @@ Tests compare single and multi-skeleton projects on each release line from 3.3 t
 ---
 
 ## Requirements
+
+See [macOS](#macos) for Mac setup. The following requirements apply to the Windows release.
 
 - **OS**: Windows 10 / 11 (x64)
 - **Host**: Adobe After Effects (Windows x64; developed and verified against AE 2027 with frozen-suite backwards compatibility)
@@ -117,13 +121,25 @@ Render nodes need `SpineAE.aex` in `Support Files\Plug-ins\`. SpineAE reads `.sp
 
 This repository does not vendor proprietary SDKs or upstream Spine runtime sources. After forking or cloning, follow these steps to build and run the full test suite locally.
 
-### 1. Prerequisites
+### macOS
+
+The default deployment target is macOS 14. Build one architecture at a time, arm64 or x86_64. The port uses multi-threaded CPU rendering. Metal is currently unsupported. Run the build in a graphical Mac login session.
+
+1. Install Xcode with `Rez`, Git, Python 3.10 or later, CMake 3.23 or later, and Ninja.
+2. Download the Mac SDK from [Adobe Developer](https://developer.adobe.com/after-effects/). Place the extracted `AfterEffectsSDK` directory at `docs/AfterEffectsSDK_27.0_mac/` with `Examples/Headers/AE_Effect.h` directly below it. Alternatively, set `AE_SDK` to the SDK root or its `Examples` directory. Keep the SDK out of Git.
+3. Run `./build.sh` from the repository root. It fetches missing runtime snapshots and samples, builds the dependencies and plug-ins, signs locally and runs CTest. Tests cover loading both bundles, PiPL and signature verification, the AppKit panel in both languages, the nine runtime lines and image decoding. For incremental builds, run `cmake --build build-mac --target SpineAE`.
+4. Copy the entire `dist/SpineAE/` folder into the target After Effects `Plug-ins/` folder and restart AE. Keep `SpineAEConsole.plugin` and `SpineAE.plugin` together. The console registers the AEGP and AEIO importer. The effect bundle contains both effects and the private library shared by the pair. Include `dist/licenses/` when distributing. The default ad hoc signature is for development. The script does not notarize.
+5. In a new empty project, run the [macOS host check](tests/host/macos.jsx) to test binary footage imports and effect registration. Open Window → SpineAE and import a rig with a non-ASCII path. Check docking, bone picking, clip dragging, undo and redo, split layers, playback and project reopening. Use trackpad zoom and the context or More menus for timeline edits.
+
+### Windows x64
+
+#### 1. Prerequisites
 
 - **Visual Studio 2022 or newer** (with *Desktop development with C++*, `x64` build tools, and the `vcpkg` component)
 - **CMake** (>= 3.23), **Ninja**, **Python 3**, **Git**
 - **Adobe After Effects SDK**: Download the Windows After Effects SDK from the [Adobe Developer Portal](https://developer.adobe.com/after-effects/) (the latest AE SDK is recommended for full feature support; older SDKs automatically compile with graceful fallbacks) and extract it under `docs/AfterEffectsSDK_<version>_win/`. CMake auto-detects `docs/AfterEffectsSDK_*/Examples` and the `AE_SDK` environment variable, or you can pass `-DAE_SDK="C:\path\to\AfterEffectsSDK"`.
 
-### 2. Fetch Official Spine Runtimes & Samples
+#### 2. Fetch Official Spine Runtimes & Samples
 
 Run the fetch script to download the pinned Spine 3.5–5.0 official runtimes and Spineboy samples from [EsotericSoftware/spine-runtimes](https://github.com/EsotericSoftware/spine-runtimes) according to [tools/spine-snapshots.txt](tools/spine-snapshots.txt) (existing directories are never overwritten):
 
@@ -133,7 +149,7 @@ python tools/fetch_spine.py
 
 This populates the git-ignored read-only folders `SpineOfficialRuntime/<version>/` and `SpineSampleProject/<version>/spineboy__export/`.
 
-### 3. Prepare CUDA Build Headers (Optional)
+#### 3. Prepare CUDA Build Headers (Optional)
 
 - Skip this step if **CUDA 12.8 Toolkit** is already installed.
 - Without a full local CUDA Toolkit, fetch the pinned build-time NVRTC compiler and headers:
@@ -143,7 +159,7 @@ This populates the git-ignored read-only folders `SpineOfficialRuntime/<version>
 - Both CUDA and OpenCL are enabled by default. CMake fetches the Khronos headers. The plugin loads the system OpenCL driver only when AE supplies an OpenCL device. No separate OpenCL SDK is required.
 - Pass `-DSAE_CUDA=OFF` for OpenCL and CPU. For CPU only, also pass `-DSAE_OPENCL=OFF`.
 
-### 4. Build & Test
+#### 4. Build & Test
 
 Run from a **VS x64 Native Tools** terminal or PowerShell (the first build downloads and statically builds `libwebp`, `Little CMS`, and `OpenColorIO`):
 
@@ -187,13 +203,14 @@ SpineAE/
 │       ├── shared/       # AE suite wrappers, text encoding & memory handle helpers
 │       ├── effect/       # SmartFX rendering, viewport Gizmos & picking, frame cache
 │       ├── project/      # Project writes, keyframes/undo groups, splitting, textures & audio
-│       ├── panel/        # Native Win32 dark-mode console, timeline & dialogs
+│       ├── panel/        # Native Win32 and AppKit panels, timelines and dialogs
 │       └── console/      # AEGP entry point, AEIO importer & command dispatch
 ├── tests/                # Unit tests, module boundary check (architecture.py) & host QA driver
 ├── tools/                # Dependency fetchers, build helpers, spinecheck CLI & render script
 ├── third_party/          # nlohmann/json single-header library
 ├── docs/                 # User guides (zh-CN / en)
 ├── CMakeLists.txt        # Root build configuration
+├── build.sh              # macOS build and test
 └── build.cmd             # Windows convenience build script
 ```
 

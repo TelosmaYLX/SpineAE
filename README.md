@@ -17,13 +17,15 @@
 
 ---
 
-**SpineAE** 是一款面向 Windows x64 平台 Adobe After Effects 的原生单文件插件（`SpineAE.aex`），集成了 **AEIO 素材导入器**、**GPU/CPU 渲染效果** 与 **原生停靠控制台面板**。插件静态链接了 Spine **3.5 至 5.0** 九条版本线的官方运行库，按骨架内容自动路由版本，支持在同一合成内混用不同版本的 JSON 与二进制骨架（`.json` / `.skel` / `.bytes`）。
+**SpineAE** 是一款 Adobe After Effects 原生插件，集成了 **AEIO 素材导入器**、**GPU/CPU 渲染效果** 与 **原生停靠控制台面板**。插件静态链接了 Spine **3.5 至 5.0** 九条版本线的官方运行库，按骨架内容自动路由版本，支持在同一合成内混用不同版本的 JSON 与二进制骨架（`.json` / `.skel` / `.bytes`）。
 
 ---
 
+> Windows x64 版交付 `SpineAE.aex`。macOS 移植版需[从源码构建](#macos)，使用多线程 CPU 渲染，尚待 Mac 端 AE 2027 实机验收。
+
 ## 核心特性
 
-- **九版运行库合一**：原生支持 Spine **3.5、3.6、3.7、3.8、4.0、4.1、4.2、4.3、5.0**，按文件头自动识别 JSON / 二进制骨架并路由运行库，单文件 `SpineAE.aex` 交付，运行时不解压额外 DLL。
+- **九版运行库合一**：原生支持 Spine **3.5、3.6、3.7、3.8、4.0、4.1、4.2、4.3、5.0**，按文件头自动识别 JSON / 二进制骨架并路由运行库。Windows 版以单文件 `SpineAE.aex` 交付，运行时不解压额外 DLL。
 - **六轨时间轴编排**：内置主轨 + 5 条叠加轨、覆盖 / 增量叠加模式、自动与手动过渡、自动吸附与主轨吸附、逐帧与整轮伸缩、单段动画速度 / 裁入 / 淡出 / 翻转、浮动宽屏时间轴，并与 AE 工程历史共享撤销与重做。
 - **合成视图 Gizmo 与绑定控制**：在 AE 合成视图直接渲染骨骼、名称、裁剪、路径与点附件参考线（不增加额外图层、不进入最终渲染）；支持视图拾取、世界 / 本地骨骼手柄拖动预览，以及骨骼、IK、滑块、路径、变换约束控制层和 AE 蒙版驱动 Spine 路径约束。
 - **逐帧烘焙与自动精简**：一键将骨骼或点附件轨迹烘焙为标准 AE 空对象（支持 3D 与父级坐标系换算）、将路径与裁剪附件烘焙为形状图层或蒙版路径，支持仅烘焙工作区及自动精简冗余关键帧。
@@ -53,6 +55,8 @@
 ---
 
 ## 系统要求
+
+Mac 环境见 [macOS 构建与安装](#macos)。以下为 Windows 发行版要求。
 
 - **操作系统**：Windows 10 / 11（x64）
 - **宿主软件**：Adobe After Effects（Windows x64；开发与验证基线为 AE 2027，核心套件采用向下兼容设计）
@@ -117,13 +121,25 @@
 
 本仓库不包含第三方闭源 SDK 或上游运行库源码，Fork 或克隆仓库后按以下步骤即可在本地完整构建与运行测试。
 
-### 1. 准备构建环境
+### macOS
+
+以 AE 2027 为验收基线，默认部署目标为 macOS 14。每次构建生成当前架构的插件，支持选择 arm64 或 x86_64。渲染使用多线程 CPU，暂未接入 Metal。以下命令在 Mac 的图形登录会话中执行。
+
+1. 安装 Xcode（含 `Rez`）、Git、Python 3.10 以上、CMake 3.23 以上及 Ninja。
+2. 从 [Adobe Developer](https://developer.adobe.com/after-effects/) 获取 Mac 版 SDK。将解压出的 `AfterEffectsSDK` 目录改名为 `AfterEffectsSDK_27.0_mac` 并放入 `docs/`，确认存在 `docs/AfterEffectsSDK_27.0_mac/Examples/Headers/AE_Effect.h`。也可设置 `AE_SDK` 指向 SDK 根目录或 `Examples`。SDK 不提交到 Git。
+3. 在仓库根目录执行 `./build.sh`。脚本按版本清单补齐运行库与样例，构建依赖和插件，使用本地临时签名并运行 CTest。测试包含双包加载、PiPL 与签名、两种语言的 AppKit 面板、九版素材及图像解码。已有源码时可用 `cmake --build build-mac --target SpineAE` 增量构建两个包。
+4. 测试通过后将整个 `dist/SpineAE/` 复制到目标 After Effects 的 `Plug-ins/`，重启 AE。保留同目录的 `SpineAEConsole.plugin` 和 `SpineAE.plugin`，前者注册 AEGP 和 AEIO，后者提供主效果、分层效果和双方共用的动态库。分发时附带 `dist/licenses/`。本地签名仅用于开发，脚本不做公证。
+5. 新建空工程，运行 [macOS 宿主检查脚本](tests/host/macos.jsx)，检查各版二进制素材导入和两个效果的注册。再从「窗口 → SpineAE」打开控制台，导入带中文路径的骨架，检查停靠、骨骼拾取、片段拖动、撤销重做、分层、连续预览和保存重开。时间轴支持触控板缩放，部分编辑命令在右键或「更多」菜单中。
+
+### Windows x64
+
+#### 1. 准备构建环境
 
 - **Visual Studio 2022 或更高版本**（安装「使用 C++ 的桌面开发」、`x64` 生成工具以及 `vcpkg` 组件）
 - **CMake**（>= 3.23）、**Ninja**、**Python 3**、**Git**
 - **Adobe After Effects SDK**：从 [Adobe 开发者网站](https://developer.adobe.com/after-effects/) 下载 Windows 版 After Effects SDK（推荐使用最新 AE SDK 以启用完整特性，旧版 SDK 会自动降级编译），解压到 `docs/AfterEffectsSDK_<版本>_win/`（CMake 会自动探测该目录及 `AE_SDK` 环境变量，也可在配置时通过 `-DAE_SDK="你的\SDK路径"` 指定）。
 
-### 2. 拉取官方 Spine 运行库与示例
+#### 2. 拉取官方 Spine 运行库与示例
 
 运行脚本自动按 [tools/spine-snapshots.txt](tools/spine-snapshots.txt) 从 [EsotericSoftware/spine-runtimes](https://github.com/EsotericSoftware/spine-runtimes) 拉取 9 条版本线的官方运行库与 Spineboy 样例（不会覆盖已有目录）：
 
@@ -133,7 +149,7 @@ python tools/fetch_spine.py
 
 脚本会生成本地只读目录 `SpineOfficialRuntime/<版本>/` 与 `SpineSampleProject/<版本>/spineboy__export/`（均已加入 `.gitignore`）。
 
-### 3. 准备 CUDA 编译工具（可选）
+#### 3. 准备 CUDA 编译工具（可选）
 
 - 若本机已安装 **CUDA 12.8 Toolkit**，可直接跳过本步。
 - 若未安装完整 CUDA Toolkit 但希望启用 CUDA 渲染，可下载仅构建期使用的 NVRTC 与头文件：
@@ -143,7 +159,7 @@ python tools/fetch_spine.py
 - 默认构建同时启用 CUDA 与 OpenCL。CMake 自动下载 Khronos OpenCL 头文件，插件在 AE 提供 OpenCL 设备时加载系统驱动，无需单独安装 OpenCL SDK。
 - 只构建 OpenCL 和 CPU 时传入 `-DSAE_CUDA=OFF`。纯 CPU 构建还需传入 `-DSAE_OPENCL=OFF`。
 
-### 4. 编译与运行测试
+#### 4. 编译与运行测试
 
 在 **x64 Native Tools Command Prompt for VS** 或 PowerShell 中执行（首次构建会自动下载并静态编译 `libwebp`、`Little CMS` 与 `OpenColorIO`）：
 
@@ -187,13 +203,14 @@ SpineAE/
 │       ├── shared/       # AE 套件封装、编码与内存句柄工具
 │       ├── effect/       # SmartFX 渲染、合成视图 Gizmo 绘制与拾取、帧缓存
 │       ├── project/      # 工程写入、关键帧 / 撤销组、拆层、贴图替换与音效排布
-│       ├── panel/        # Windows 原生深色停靠面板、时间轴与弹窗控件
+│       ├── panel/        # Win32 和 AppKit 原生面板、时间轴与弹窗
 │       └── console/      # AEGP 插件入口、AEIO 素材导入器与命令分派
 ├── tests/                # 离线单元测试、模块边界检查（architecture.py）与宿主回归驱动
 ├── tools/                # 依赖拉取、构建辅助脚本、spinecheck CLI 与渲染节点脚本
 ├── third_party/          # nlohmann/json 头文件
 ├── docs/                 # 用户使用手册（中 / 英）
 ├── CMakeLists.txt        # 根构建配置
+├── build.sh              # macOS 构建与测试
 └── build.cmd             # Windows 一键构建脚本
 ```
 
