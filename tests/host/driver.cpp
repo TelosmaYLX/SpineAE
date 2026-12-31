@@ -1,5 +1,6 @@
 // Test-only idle driver. Never packaged. The production modules contain no scripting hooks.
 #include "project/actions.h"
+#include "shared/console.h"
 #include "scenes.h"
 #include <psapi.h>
 #include <atomic>

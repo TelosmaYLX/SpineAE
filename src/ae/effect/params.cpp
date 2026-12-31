@@ -1,4 +1,5 @@
 #include "effect/effect.h"
+#include "shared/console.h"
 #include "shared/media.h"
 #include <algorithm>
 #include <cmath>

@@ -1,4 +1,5 @@
 #include "effect/projection.h"
+#include "shared/console.h"
 #include <adobesdk/DrawbotSuite.h>
 #include <algorithm>
 #include <cmath>
@@ -55,7 +56,7 @@ void draw(PF_InData& in,PF_EventExtra& event,const Overlay& ui,const ViewerTrans
     DRAWBOT_BrushP shadow(api,supplier,&dark),ink(api,supplier,&white);
     auto text=[&](const std::wstring& name,float x,float y) {
         DRAWBOT_PointF32 p{x+1,y+1};
-        auto str=reinterpret_cast<const DRAWBOT_UTF16Char*>(name.c_str());
+        auto str=unicode(name);
         surface->DrawString(dest,shadow,font,str,&p,kDRAWBOT_TextAlignment_Left,kDRAWBOT_TextTruncation_None,0);
         p={x,y};
         surface->DrawString(dest,ink,font,str,&p,kDRAWBOT_TextAlignment_Left,kDRAWBOT_TextTruncation_None,0);
@@ -597,9 +598,8 @@ void pickerEvent(PF_InData& in,PF_OutData& out,PF_ParamDef** params,PF_EventExtr
         if (!transform) transform.emplace(in,e);
         return *transform;
     };
-    auto receiver=static_cast<HWND>(GetPropW(mainWindow(in.pica_basicP),consoleKey));
     auto layer=effectLayerId(in);
-    auto panel=receiver?reinterpret_cast<PickPanel*>(SendMessageW(receiver,pickMessage,0,layer)):nullptr;
+    auto panel=consolePanel(in,layer);
     unsigned flags=0;
     if (params) for (auto item:guideParams) if (params[item.param]->u.bd.value) flags|=item.flag;
     const std::vector<Target> empty;
@@ -614,7 +614,7 @@ void pickerEvent(PF_InData& in,PF_OutData& out,PF_ParamDef** params,PF_EventExtr
     bool visible=order || flags || !selection.empty() || !slots.empty() || !preview.empty();
     auto choose=[&](std::vector<Target> targets,bool toggle) {
         if (panel) panel->picked(std::move(targets),toggle);
-        else if (receiver && !targets.empty()) SendMessageW(receiver,pickMessage,WPARAM(&targets),layer);
+        else if (!targets.empty()) pickGuide(in,layer,targets);
     };
     // Cursor and focus notifications can arrive without an invalidatable view.
     auto refresh=[&] { out.out_flags|=PF_OutFlag_REFRESH_UI; };
@@ -649,7 +649,7 @@ void pickerEvent(PF_InData& in,PF_OutData& out,PF_ParamDef** params,PF_EventExtr
         return;
     }
     if (type==PF_Event_DRAW) {
-        if (receiver && layer) notifyConsoleTime(in,receiver,layer);
+        if (layer) notifyConsoleTime(in,layer);
         if (!visible) {if (ui) cancel();delete ui;data=0;return;}
         if (!ui) {ui=new Overlay;data=reinterpret_cast<A_intptr_t>(ui);}
         if (!enabled || ui->flags!=flags || ui->selection!=selection || ui->slots!=slots) cancel();
@@ -687,8 +687,7 @@ void pickerEvent(PF_InData& in,PF_OutData& out,PF_ParamDef** params,PF_EventExtr
                 h.start=view().project(h.start);
                 h.end=view().project(h.end);
             }
-            HWND host=receiver?receiver:mainWindow(in.pica_basicP);
-            ui->dpi=host?std::max(1.f,GetDpiForWindow(host)/96.f):1.f;
+            ui->dpi=uiScale(mainWindow(in.pica_basicP));
             if (!ui->handles.empty()) {
                 auto& reference=ui->guides.value.reference;
                 auto refO=view().project(reference[0]);

@@ -5,10 +5,11 @@
 #include <algorithm>
 #include <cmath>
 #include <map>
+#include <thread>
 
 namespace sae::ae::effect {
 namespace {
-DWORD uiThread=0;
+std::thread::id uiThread;
 AEGP_PluginID observer=0;
 
 // Keep all project suite calls on the UI thread, including after undo and relinks.
@@ -436,7 +437,7 @@ void collect(PF_InData& in,Frame& f,bool view,PF_PreRenderExtra* extra=nullptr) 
                 req.rect={0,0,30000,30000};
                 req.field=PF_Field_FRAME;
                 req.channel_mask=PF_ChannelMask_ARGB;
-                req.preserve_rgb_of_zero_alpha=FALSE;
+                req.preserve_rgb_of_zero_alpha=false;
                 PF_CheckoutResult res{};
                 int paramIdx=reader.paramIndex(textureLayerParam(d.slot));
                 int checkoutId=paramIdx;
@@ -595,7 +596,7 @@ void poseGuides(PF_InData& in,ViewCache<Guides>& cache,unsigned flags,const std:
 }
 
 void observeProject(SPBasicSuite* basic) {
-    uiThread=GetCurrentThreadId();
+    uiThread=std::this_thread::get_id();
     Suite<AEGP_UtilitySuite6> util(basic,kAEGPUtilitySuite,kAEGPUtilitySuiteVersion6);
     Suite<AEGP_RegisterSuite5> reg(basic,kAEGPRegisterSuite,kAEGPRegisterSuiteVersion5);
     SAE_CHECK(util->AEGP_RegisterWithAEGP(nullptr,"SpineAE",&observer));
@@ -604,7 +605,7 @@ void observeProject(SPBasicSuite* basic) {
 
 void readProjectMedia(SPBasicSuite* basic) {
     // aerender may begin rendering before the first idle callback.
-    if (GetCurrentThreadId()!=uiThread) return;
+    if (std::this_thread::get_id()!=uiThread) return;
     try { refreshMedia(basic,observer,MediaScan::sequence); } catch (...) {}
 }
 

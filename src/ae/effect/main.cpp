@@ -1,4 +1,5 @@
 #include "effect/effect.h"
+#include "shared/module.h"
 #include "AE_EffectVers.h"
 #include "shared/version.h"
 
@@ -23,7 +24,7 @@ static_assert(SAE_VERSION_NUMBER==SAE_SDK_VERSION);
 static_assert(PF_AE_MAJOR_MINOR(PF_PLUG_IN_VERSION,PF_PLUG_IN_SUBVERS)>=PF_AE_MAJOR_MINOR(13,25));
 }
 
-static PF_Err dispatch(bool view,PF_Cmd cmd,PF_InData* in,PF_OutData* out,PF_ParamDef** params,
+PF_Err saeDispatch(A_Boolean view,PF_Cmd cmd,PF_InData* in,PF_OutData* out,PF_ParamDef** params,
                        PF_LayerDef* output,void* extra) {
     static unsigned clients=0;
     try {
@@ -83,14 +84,4 @@ static PF_Err dispatch(bool view,PF_Cmd cmd,PF_InData* in,PF_OutData* out,PF_Par
         }
         return PF_Err_INTERNAL_STRUCT_DAMAGED;
     } catch (...) { return PF_Err_INTERNAL_STRUCT_DAMAGED; }
-}
-
-extern "C" DllExport PF_Err EffectMain(PF_Cmd cmd,PF_InData* in,PF_OutData* out,PF_ParamDef** params,
-                                          PF_LayerDef* output,void* extra) {
-    return dispatch(false,cmd,in,out,params,output,extra);
-}
-
-extern "C" DllExport PF_Err ViewMain(PF_Cmd cmd,PF_InData* in,PF_OutData* out,PF_ParamDef** params,
-                                        PF_LayerDef* output,void* extra) {
-    return dispatch(true,cmd,in,out,params,output,extra);
 }

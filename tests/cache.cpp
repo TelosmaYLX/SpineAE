@@ -3,6 +3,7 @@
 #include "shared/media.h"
 #include <fstream>
 #include "check.h"
+#include <chrono>
 #include <AE_HashSuite.h>
 #include <algorithm>
 #include <map>
@@ -407,7 +408,7 @@ int main() {
         binding.media="actor";
         binding.reference={0,0,16,16};
         binding.parts={{{"slot"}}};
-        auto folder=fs::temp_directory_path()/("sae-split-"+std::to_string(GetCurrentProcessId()));
+        auto folder=fs::temp_directory_path()/("sae-split-"+std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
         CHECK(fs::create_directory(folder));
         binding.file=folder/"actor.json";
         std::ofstream(binding.file)<<R"({"skeleton":{"spine":"4.2.43"},"bones":[{"name":"root"}]})";
