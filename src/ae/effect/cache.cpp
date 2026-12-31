@@ -366,7 +366,7 @@ void prepareTextures(SPBasicSuite* basic,Frame& frame,const WorkingSpace& color)
     asset.warmTextures(color,original?Alpha::automatic:alpha);
     if (original) return;
     // Alpha interpretation precedes color conversion. Alpha itself never goes through an ICC curve.
-    uint64_t revision=((asset.revision^profile)*1099511628211ull^uint64_t(alpha))*1099511628211ull;
+    uint64_t revision=((asset.textureRevision()^profile)*1099511628211ull^uint64_t(alpha))*1099511628211ull;
     auto build=[&]{return std::make_shared<Asset>(workingTextures(asset,color,alpha,revision));};
     Hash hash(basic,kAEGPHashSuite,kAEGPHashSuiteVersion1,true);
     AEGP_GUID key{};

@@ -119,6 +119,7 @@ std::shared_ptr<Source> openSource(const fs::path& path,uint64_t generation,cons
     std::exception_ptr error;
     try {
         auto asset=loadAsset(key,links);
+        asset.generation=generation;
         if (asset.warmup) {
             std::vector<std::shared_ptr<Source>> candidates;
             {

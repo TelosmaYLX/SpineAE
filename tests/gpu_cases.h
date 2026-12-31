@@ -97,8 +97,11 @@ void streamedLevels(Context& ctx,Renderer& device) {
 template<class Context>
 void mipmaps(Context& ctx,Renderer& device) {
     auto a=mipFixture();
+    auto before=device.metrics().uploads;
     for (int step:{0,1,2}) {
         auto input=a;
+        // Reload the same path and file stamp with different pixel formats.
+        input.generation=step;
         if (step==2) {
             auto& page=input.textures[0];
             auto base=std::move(page.rgba);
@@ -118,9 +121,11 @@ void mipmaps(Context& ctx,Renderer& device) {
         Plan plan(32,32,{Filter::linear,Alpha::automatic,4});
         plan.add(frame,{.32f,.1f,.1f,.4f,16,16});
         plan.bin();
-        compare(device,ctx,*source,plan,1);
-        device.purge(ctx);
+        compare(device,ctx,*source,plan,2);
+        CHECK(device.metrics().uploads==before+step+1);
     }
+    device.purge(ctx);
+    CHECK(ctx.blocks.empty());
 }
 template<class Context>
 void blends(Context& ctx,Renderer& device) {

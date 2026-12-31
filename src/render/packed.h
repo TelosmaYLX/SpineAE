@@ -93,7 +93,7 @@ private:
     const Atlas& atlas(Memory& mem,void* q,const Asset& asset,const Plan& plan,Bindings& bindings) {
         auto levels=levelsFor(plan,bindings);
         for (auto i=atlases.begin();i!=atlases.end();++i) {
-            if (i->revision!=asset.revision || i->path!=asset.path || i->keys!=bindings.keys) continue;
+            if (i->revision!=asset.textureRevision() || i->path!=asset.path || i->keys!=bindings.keys) continue;
             if (!std::equal(levels.begin(),levels.end(),i->levels.begin(),i->levels.end(),
                             [](Levels want,Levels have){return have.covers(want);})) continue;
             atlases.splice(atlases.begin(),atlases,i);
@@ -103,7 +103,7 @@ private:
         std::list<Atlas> pending(1);
         auto& entry=pending.front();
         entry.path=asset.path;
-        entry.revision=asset.revision;
+        entry.revision=asset.textureRevision();
         entry.keys=bindings.keys;
         entry.levels=std::move(levels);
         std::vector<TextureSlice> slices;

@@ -64,8 +64,11 @@ struct Asset {
     std::vector<Texture> textures;
     std::vector<Region> regions;
     std::vector<std::string> missing;
-    uint64_t revision = 0;
+    uint64_t revision=0,generation=0;
     uint64_t fileRevision() const;
+    // An explicit reload can replace pixels without changing size or mtime.
+    // Keep the file fingerprint independent for subsequent disk checks.
+    uint64_t textureRevision() const { return revision^(generation*0x9e3779b97f4a7c15ull); }
     size_t memory(bool includeRegions=true) const;
     void shareRegionCache(size_t sources) const;
     bool reuseAtlas(const Asset&);
