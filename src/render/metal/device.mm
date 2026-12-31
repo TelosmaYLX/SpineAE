@@ -44,14 +44,15 @@ id<MTLBlitCommandEncoder> blit(id<MTLCommandBuffer> commands) {
     return encoder;
 }
 void copyRows(id<MTLCommandBuffer> commands,int width,int height,
-              id<MTLBuffer> src,size_t from,id<MTLBuffer> dst,size_t to) {
+              id<MTLBuffer> src,size_t from,id<MTLBuffer> dst,size_t to,
+              size_t srcOffset=0,size_t dstOffset=0) {
     size_t row=size_t(width)*sizeof(SaColor);
     auto copy=blit(commands);
     if (row==from && row==to) {
-        [copy copyFromBuffer:src sourceOffset:0 toBuffer:dst destinationOffset:0 size:row*height];
+        [copy copyFromBuffer:src sourceOffset:srcOffset toBuffer:dst destinationOffset:dstOffset size:row*height];
     } else {
         for (int y=0;y<height;++y)
-            [copy copyFromBuffer:src sourceOffset:from*y toBuffer:dst destinationOffset:to*y size:row];
+            [copy copyFromBuffer:src sourceOffset:srcOffset+from*y toBuffer:dst destinationOffset:dstOffset+to*y size:row];
     }
     [copy endEncoding];
 }
@@ -73,6 +74,24 @@ class Metal final : public PackedRenderer {
         if (width<=0 || height<=0 || stride<0 || stride%4 || size_t(stride)<row ||
             world.device!=device || world.length<size_t(height-1)*stride+row)
             throw std::invalid_argument("Invalid Metal BGRA world");
+    }
+
+    // CPU fallback may follow a failed host allocation. Retry only the staging
+    // allocation, then reuse that buffer after each synchronous transfer.
+    template<class Copy>
+    void stagedRows(Memory& mem,size_t row,int height,Copy copy) {
+        for (int rows=height;;rows/=2) {
+            Staging stage(mem);
+            try { stage.prepare(device,row*rows); }
+            catch (const std::bad_alloc&) {
+                if (rows==1) throw;
+                continue;
+            }
+            for (int y=0;y<height;y+=rows) {
+                @autoreleasepool { copy(stage.shared,y,std::min(rows,height-y)); }
+            }
+            return;
+        }
     }
 
     // Shared and managed buffers can receive CPU writes in place. For private
@@ -185,19 +204,20 @@ public:
             // The host has already checked out GPU worlds. Cross the device
             // boundary only on a failed allocation or command buffer.
             cpuFallback(plan,asset,external,[&](const PageView& page,unsigned char* pixels,size_t row) {
-                Staging stage(mem);
-                stage.prepare(device,row*page.height);
-                auto commands=begin(queue);
-                copyRows(commands,page.width,page.height,buffer(page.rgba),page.rowBytes?page.rowBytes:row,stage.shared,row);
-                complete(commands);
-                std::memcpy(pixels,stage.shared.contents,row*page.height);
+                size_t pitch=page.rowBytes?page.rowBytes:row;
+                stagedRows(mem,row,page.height,[&](id<MTLBuffer> stage,int y,int n) {
+                    auto commands=begin(queue);
+                    copyRows(commands,page.width,n,buffer(page.rgba),pitch,stage,row,y*pitch);
+                    complete(commands);
+                    std::memcpy(pixels+y*row,stage.contents,n*row);
+                });
             },[&](const SaColor* pixels,int row) {
-                Staging stage(mem);
-                stage.prepare(device,size_t(row)*plan.height);
-                std::memcpy(stage.shared.contents,pixels,size_t(row)*plan.height);
-                auto commands=begin(queue);
-                copyRows(commands,plan.width,plan.height,stage.shared,row,buffer(dst),stride);
-                complete(commands);
+                stagedRows(mem,row,plan.height,[&](id<MTLBuffer> stage,int y,int n) {
+                    std::memcpy(stage.contents,pixels+size_t(y)*plan.width,size_t(n)*row);
+                    auto commands=begin(queue);
+                    copyRows(commands,plan.width,n,stage,row,buffer(dst),stride,0,size_t(y)*stride);
+                    complete(commands);
+                });
             });
         }
     }

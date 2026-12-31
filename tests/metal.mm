@@ -3,6 +3,7 @@
 #include "gpu_cases.h"
 #include <map>
 #include <mutex>
+#include <unistd.h>
 
 namespace {
 // Keep all Objective-C ownership here. The renderer only borrows the device,
@@ -72,10 +73,60 @@ void compare(Renderer& renderer,Context& ctx,const Source& source,const Plan& pl
     });
 }
 
+void stagingPressure(id<MTLDevice> device,Renderer& renderer) {
+    struct Limited : Context {
+        using Context::Context;
+        int denied=0,acquired=0,released=0;
+        void* allocateHost(size_t bytes) override {
+            // Reject the original private packet upload, then allow one aligned
+            // page at a time. Exercise both host allocation failure conventions.
+            if (!denied || bytes>2*size_t(getpagesize())) {
+                if (++denied%2) throw std::bad_alloc();
+                return nullptr;
+            }
+            ++acquired;
+            return Memory::allocateHost(bytes);
+        }
+        void releaseHost(void* address) noexcept override {
+            ++released;
+            Memory::releaseHost(address);
+        }
+    } ctx(device,MTLResourceStorageModePrivate);
+
+    constexpr int w=67,h=41,pitch=w+2;
+    std::vector<SaColor> pixels(pitch*(h-1)+w);
+    for (int y=0;y<h;++y) for (int x=0;x<w;++x)
+        pixels[y*pitch+x]={x/float(w),y/float(h),.5f,1};
+    auto src=ctx.allocate(pixels.size()*16);
+    ctx.upload(src,pixels.data(),pixels.size()*16);
+    PageView cpu{};
+    cpu.width=w;cpu.height=h;cpu.rowBytes=pitch*16;
+    cpu.windowed=true;cpu.format=SA_PIXEL_AE_BGRA32F;
+    cpu.rgba=reinterpret_cast<const unsigned char*>(pixels.data());
+    auto gpu=cpu;
+    gpu.rgba=static_cast<const unsigned char*>(src);
+    auto source=std::make_shared<Source>(fixture());
+    auto player=source->checkout();
+    auto frame=player.sample(Timeline(source->rig(),{}),0);
+    Plan plan(w,h);
+    plan.add(frame,fit(measure(frame),w,h),0,0,{{0,0,w,h}});
+    plan.bin();
+    CHECK(plan.materials.size()==1 && plan.materials.front().page==-1);
+    FrameKey key{{42},0,0,w,h};
+    comparePadded(ctx,plan,source->asset(),[&](void* dst,int stride) {
+        renderer.render(ctx,plan,source->asset(),dst,stride,ctx.queue,&key,{gpu});
+        CHECK(!renderer.metrics().scratchBytes && !renderer.restore(key,dst,stride,ctx.queue));
+    },{cpu});
+    ctx.release(src);
+    CHECK(ctx.denied>=3 && ctx.acquired==2 && ctx.released==ctx.acquired);
+    CHECK(ctx.blocks.empty());
+}
+
 void exercise(id<MTLDevice> device,MTLResourceOptions storage,const fs::path& root) {
     Context ctx(device,storage);
     auto make=[&](size_t budget){return makeMetal((__bridge void*)device,budget);};
     auto renderer=make(Renderer::defaultBudget);
+    if (storage==MTLResourceStorageModePrivate) stagingPressure(device,*renderer);
     externalTextures(ctx,*renderer);
     streamedLevels(ctx,*renderer);
     mipmaps(ctx,*renderer);
