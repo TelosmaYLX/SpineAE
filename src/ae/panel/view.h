@@ -30,6 +30,7 @@ enum class Icon { tree, search, clearSearch, bone, zeroBone, point, skins, skin,
                   root, right, down, ik, path, clipping, pathAttachment, physics, slider, transform, order, slot, event, check, gear, control, baked, join, magnet, plus, close, undo, redo,
                   eye, solo, dot, activeDot, lock, unlock, axes, missingImage, missingFile, layerStack, swapImage, fitTime, wide };
 using Submit=std::function<void(Request)>;
+struct AppKitPanel;
 class View : public PickPanel {
 public:
     static int preferredZoom();
@@ -229,7 +230,7 @@ private:
     int zoom=100;
 #ifdef __APPLE__
     friend struct AppKitPanel;
-    std::unique_ptr<struct AppKitPanel> native;
+    std::unique_ptr<AppKitPanel> native;
     int px(int n) const { return n; } // NSView bounds are in points.
 #else
     bool editingMenu=false;
