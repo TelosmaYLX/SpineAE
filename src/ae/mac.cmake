@@ -1,5 +1,5 @@
-# AE discovers AEGPs and effects by different CFBundlePackageType values. Both loaders
-# resolve the same private library, so assets, media snapshots and the UI bridge are shared.
+# Keep discovery separate (AEgx at startup, eFKT for rendering). The importer
+# and panel must work before an effect is applied. Only the entry points are split.
 set(package "${dist}/SpineAE")
 set(frameworks "${package}/SpineAE.plugin/Contents/Frameworks")
 set(SAE_SIGN_IDENTITY "-" CACHE STRING "macOS code signing identity (- for local ad hoc signing)")
@@ -11,9 +11,13 @@ file(GENERATE OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/shared/metal-library.txt" CONT
 # Debug/Release directory between the bundle and its Mach-O files.
 set_target_properties(SpineAECore PROPERTIES LIBRARY_OUTPUT_DIRECTORY "$<1:${frameworks}>"
     BUILD_WITH_INSTALL_NAME_DIR YES INSTALL_NAME_DIR "@rpath" SKIP_BUILD_RPATH YES)
-target_link_options(SpineAECore PRIVATE "LINKER:-exported_symbol,_saeStart" "LINKER:-exported_symbol,_saeDispatch")
+target_link_options(SpineAECore PRIVATE "LINKER:-exported_symbol,_saeStart" "LINKER:-exported_symbol,_saeDispatch"
+    "$<$<CONFIG:Release>:LINKER:-dead_strip>")
+# Remove private symbols before signing. Keep debug and profiling builds intact.
 add_custom_command(TARGET SpineAECore POST_BUILD
-    COMMAND "${CODESIGN}" --force --sign "${SAE_SIGN_IDENTITY}" "$<TARGET_FILE:SpineAECore>" VERBATIM)
+    COMMAND "$<$<CONFIG:Release>:${XCRUN};strip;-x;$<TARGET_FILE:SpineAECore>>"
+    COMMAND "${CODESIGN}" --force --sign "${SAE_SIGN_IDENTITY}" "$<TARGET_FILE:SpineAECore>"
+    COMMAND_EXPAND_LISTS VERBATIM)
 
 function(sae_bundle name type folder rpath)
     set(bundle "${package}/${name}.plugin")

@@ -68,10 +68,14 @@ def effect_settings(header, metal):
     return values
 
 
-def check(package, version, arch, version_header, metal_config):
+def check(package, version, arch, version_header, metal_config, config):
     library = metal_config.read_text(encoding="utf-8").strip()
     settings = effect_settings(version_header, bool(library))
     core = package / "SpineAE.plugin/Contents/Frameworks/libSpineAECore.dylib"
+    if config == "Release":
+        # Include local definitions so an accidentally unstripped core fails CI.
+        symbols = subprocess.check_output(["xcrun", "nm", "-U", "-j", core], text=True).splitlines()
+        assert sorted(symbols) == ["_saeDispatch", "_saeStart"], (len(symbols), symbols[:5])
     metal = any("/Metal.framework/" in lib for lib in dependencies(core, arch, core))
     assert metal == bool(library), "Metal linkage differs from the build settings"
     if metal:
@@ -107,4 +111,4 @@ def check(package, version, arch, version_header, metal_config):
 
 
 if __name__ == "__main__":
-    check(Path(sys.argv[1]), sys.argv[2], sys.argv[3], Path(sys.argv[4]), Path(sys.argv[5]))
+    check(Path(sys.argv[1]), sys.argv[2], sys.argv[3], Path(sys.argv[4]), Path(sys.argv[5]), sys.argv[6])
