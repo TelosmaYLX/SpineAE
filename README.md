@@ -131,6 +131,12 @@ Mac 环境见 [macOS 构建与安装](#macos)。以下为 Windows 发行版要�
 4. 测试通过后将整个 `dist/SpineAE/` 复制到目标 After Effects 的 `Plug-ins/`，重启 AE。保留同目录的 `SpineAEConsole.plugin` 和 `SpineAE.plugin`，前者注册 AEGP 和 AEIO，后者提供主效果、分层效果和双方共用的动态库。分发时附带 `dist/licenses/`。本地签名仅用于开发，脚本不做公证。
 5. 新建空工程，运行 [macOS 宿主检查脚本](tests/host/macos.jsx)，检查各版二进制素材导入和两个效果的注册。再从「窗口 → SpineAE」打开控制台，导入带中文路径的骨架，检查停靠、骨骼拾取、片段拖动、撤销重做、分层、连续预览和保存重开。时间轴支持触控板缩放，部分编辑命令在右键或「更多」菜单中。
 
+#### macOS 构建与分发测试
+
+[GitHub Actions](.github/workflows/macos.yml) 在 Apple Silicon 和 Intel 运行器上分别执行 `./build.sh` 和 `./tools/package_mac.sh`。在仓库的 Actions Secrets 中设置 `AE_MAC_SDK_URL`，值为 Adobe 提供的 Mac SDK 27.0.0 临时 HTTPS 下载链接。工作流会校验压缩包的 SHA-256。链接过期后需要更新，用完可删除此 Secret。SDK 和链接均不进入 Git、依赖缓存或分发镜像。
+
+推送到 `feature/macos-plugin` 会触发构建。工作流进入默认分支后也可手动运行。每个架构通过测试后生成一个 DMG，重新挂载镜像，检查签名、资源、执行权限和两个插件的加载顺序。选择与 AE 进程架构相同的镜像，将其中整个 `SpineAE` 目录复制到 AE 的 `Plug-ins/`。镜像附带许可文件。托管运行器通过模拟宿主套件验证入口，AE 内的实际操作和渲染仍需按上一步验收。
+
 ### Windows x64
 
 #### 1. 准备构建环境

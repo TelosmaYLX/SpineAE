@@ -131,6 +131,12 @@ The default deployment target is macOS 14. Build one architecture at a time, arm
 4. Copy the entire `dist/SpineAE/` folder into the target After Effects `Plug-ins/` folder and restart AE. Keep `SpineAEConsole.plugin` and `SpineAE.plugin` together. The console registers the AEGP and AEIO importer. The effect bundle contains both effects and the private library shared by the pair. Include `dist/licenses/` when distributing. The default ad hoc signature is for development. The script does not notarize.
 5. In a new empty project, run the [macOS host check](tests/host/macos.jsx) to test binary footage imports and effect registration. Open Window → SpineAE and import a rig with a non-ASCII path. Check docking, bone picking, clip dragging, undo and redo, split layers, playback and project reopening. Use trackpad zoom and the context or More menus for timeline edits.
 
+#### Testing macOS distribution images
+
+[GitHub Actions](.github/workflows/macos.yml) runs `./build.sh` and `./tools/package_mac.sh` on Apple Silicon and Intel runners. Set the repository Actions secret `AE_MAC_SDK_URL` to Adobe's temporary HTTPS download URL for the Mac SDK 27.0.0. The workflow checks the SDK archive's SHA-256. Refresh expired links and remove the secret when finished. The link and SDK stay out of Git, dependency caches and disk images.
+
+Push to `feature/macos-plugin` to start a build. Manual dispatch is available once the workflow is on the default branch. After testing, each runner creates and mounts a DMG to verify signatures, resources, execute permissions and loading in reverse order. Pick the image matching the AE process architecture. Copy the entire `SpineAE` folder to AE's `Plug-ins/`. The image includes licenses. The runner tests the entry points with mock host suites. Test actual interactions and rendering in AE as described above.
+
 ### Windows x64
 
 #### 1. Prerequisites
