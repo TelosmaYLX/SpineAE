@@ -125,57 +125,9 @@ void gpuRender(PF_InData& in,PF_SmartRenderExtra& extra) {
     SAE_CHECK(memory.devices->GetDeviceInfo(in.effect_ref,extra.input->device_index,&info));
     if (!available(extra.input->what_gpu,info) || deviceKey(in,extra.input->device_index,info)!=handle->key)
         throw std::runtime_error(tr("GPU 设备不可用","GPU device unavailable"));
-    std::vector<SlotTexture> replacements;
-    std::vector<PageView> external;
-    struct Checkins {
-        PF_SmartRenderExtra& extra;
-        PF_ProgPtr ref;
-        std::vector<int> ids;
-        ~Checkins() {
-            for (int id:ids) extra.cb->checkin_layer_pixels(ref,id);
-        }
-    } checkins{extra,in.effect_ref,{}};
-    if (!f.checkedOut.empty()) {
-        replacements.reserve(f.checkedOut.size());
-        external.reserve(f.checkedOut.size());
-        for (const auto& lc:f.checkedOut) {
-            PageView pv{};
-            pv.pma=0;
-            pv.lockAlpha=true;
-            pv.windowed=true;
-            pv.refWidth=lc.refWidth;
-            pv.refHeight=lc.refHeight;
-            if (!lc.empty) {
-                PF_EffectWorld* lw=nullptr;
-                auto err=extra.cb->checkout_layer_pixels(in.effect_ref,lc.checkoutId,&lw);
-                if (!err && lw) {
-                    checkins.ids.push_back(lc.checkoutId);
-                    if (lw->width>0 && lw->height>0) {
-                    PF_PixelFormat lfmt{};
-                    SAE_CHECK(worlds->PF_GetPixelFormat(lw,&lfmt));
-                    if (lfmt!=PF_PixelFormat_GPU_BGRA128)
-                        throw std::runtime_error(tr("GPU 替换图层像素格式不支持","Unsupported GPU replacement layer pixel format"));
-                    void* lptr=nullptr;
-                    SAE_CHECK(memory.devices->GetGPUWorldData(in.effect_ref,lw,&lptr));
-                    if (lptr) {
-                        pv.rgba=static_cast<const unsigned char*>(lptr);
-                        pv.width=lw->width;
-                        pv.height=lw->height;
-                        pv.rowBytes=lw->rowbytes;
-                        pv.originX=lw->origin_x;
-                        pv.originY=lw->origin_y;
-                        pv.format=SA_PIXEL_AE_BGRA32F;
-                    }
-                    }
-                }
-            }
-            int extIdx=int(external.size());
-            external.push_back(pv);
-            replacements.push_back({lc.slot,extIdx,std::max(1,int(std::ceil(lc.refWidth))),std::max(1,int(std::ceil(lc.refHeight)))});
-        }
-    }
-    PF_EffectWorld* w=nullptr;
-    SAE_CHECK(extra.cb->checkout_output(in.effect_ref,&w));
+    LayerInputs layers(in.effect_ref,extra);
+    if (!f.checkedOut.empty()) layers.read(f,worlds.operator->(),memory.devices.operator->());
+    auto* w=layers.output();
     if (!w || !w->width || !w->height) return;
     PF_PixelFormat format{};
     SAE_CHECK(worlds->PF_GetPixelFormat(w,&format));
@@ -190,9 +142,9 @@ void gpuRender(PF_InData& in,PF_SmartRenderExtra& extra) {
             key.state[3]^=uint32_t(extra.input->bitdepth)*0x9e3779b9u;
         if (device->restore(key,dst,w->rowbytes,info.command_queuePV)) return;
     }
-    auto plan=prepare(f,w->width,w->height,w->origin_x,w->origin_y,replacements);
+    auto plan=prepare(f,w->width,w->height,w->origin_x,w->origin_y,layers.replacements);
     if (plan.settings.band && extra.input->bitdepth<32)
         plan.settings.quantum=extra.input->bitdepth==8?1.f/255:1.f/32768;
-    device->render(memory,plan,f.textures(),dst,w->rowbytes,info.command_queuePV,f.retainPixels()?&key:nullptr,external);
+    device->render(memory,plan,f.textures(),dst,w->rowbytes,info.command_queuePV,f.retainPixels()?&key:nullptr,layers.pages);
 }
 }

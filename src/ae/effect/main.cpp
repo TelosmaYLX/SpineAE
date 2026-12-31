@@ -76,7 +76,8 @@ PF_Err saeDispatch(A_Boolean view,PF_Cmd cmd,PF_InData* in,PF_OutData* out,PF_Pa
         default: break;
         }
         return PF_Err_NONE;
-    } catch (const std::bad_alloc&) { return PF_Err_OUT_OF_MEMORY; }
+    } catch (const effect::CheckoutError& e) { return e.code; }
+    catch (const std::bad_alloc&) { return PF_Err_OUT_OF_MEMORY; }
     catch (const std::exception& e) {
         if (out) {
             label(out->return_msg,sizeof(out->return_msg),e.what());

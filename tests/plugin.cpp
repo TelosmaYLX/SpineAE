@@ -10,6 +10,7 @@
 #include <AE_IO.h>
 #include <SPBasic.h>
 #include "sae/entrypoint.h"
+#include "effect/effect.h"
 #ifdef _WIN32
 #include <windows.h>
 #else
@@ -17,7 +18,6 @@
 #endif
 #ifdef SAE_METAL_ENABLED
 #import <Metal/Metal.h>
-#include "effect/effect.h"
 #include "fixture.h"
 #include <cstdlib>
 #endif
@@ -26,6 +26,44 @@
 #include <vector>
 
 namespace {
+template<class Main> void checkLayerFailure(Main fn,PF_InData& in,void* device=nullptr) {
+    sae::ae::effect::Frame frame;
+    frame.checkedOut={{0,10,4,4,false},{1,11,4,4,true},{2,12,4,4,false}};
+    PF_SmartRenderInput input{};
+    input.pre_render_data=&frame;
+    input.bitdepth=32;
+    input.gpu_data=device;
+    input.device_index=3;
+    input.what_gpu=device?PF_GPU_Framework_METAL:PF_GPU_Framework_NONE;
+    static PF_EffectWorld pixels{};
+    static int reads,releases,outputs;
+    static PF_Err failure;
+    PF_SmartRenderCallbacks cb{};
+    cb.checkout_layer_pixels=[](PF_ProgPtr,A_long id,PF_EffectWorld** result)->PF_Err {
+        ++reads;
+        if (id==12 && failure) return failure;
+        *result=&pixels;
+        return PF_Err_NONE;
+    };
+    cb.checkin_layer_pixels=[](PF_ProgPtr,A_long id)->PF_Err {
+        releases+=(id==10?1:id==12?2:100);
+        return PF_Err_NONE;
+    };
+    cb.checkout_output=[](PF_ProgPtr,PF_EffectWorld** result)->PF_Err {
+        ++outputs;
+        *result=nullptr;
+        return PF_Err_NONE;
+    };
+    PF_SmartRenderExtra extra{&input,&cb};
+    for (auto error:{PF_Err_OUT_OF_MEMORY,PF_Interrupt_CANCEL,PF_Err_NONE}) {
+        reads=releases=outputs=0;
+        failure=error;
+        auto cmd=device?PF_Cmd_SMART_RENDER_GPU:PF_Cmd_SMART_RENDER;
+        CHECK(fn(cmd,&in,nullptr,nullptr,nullptr,&extra)==error);
+        CHECK(reads==2 && releases==(error?1:3) && outputs==(error?0:1));
+    }
+}
+
 template<class Main> void checkGPU(Main effectMain,Main viewMain,SPBasicSuite& basic) {
     static PF_GPUDeviceInfo info{};
     static PF_GPUDeviceSuite1 gpu{};
@@ -43,6 +81,8 @@ template<class Main> void checkGPU(Main effectMain,Main viewMain,SPBasicSuite& b
         return kSPNoError;
     };
     PF_InData in{};
+    in.pica_basicP=&host;
+    for (auto fn:{effectMain,viewMain}) checkLayerFailure(fn,in);
     auto setup=[&](Main fn,SPBasicSuite& api,PF_GPU_Framework framework,bool enabled=false) {
         in.pica_basicP=&api;
         PF_OutData out{};
@@ -86,6 +126,8 @@ template<class Main> void checkGPU(Main effectMain,Main viewMain,SPBasicSuite& b
         queue=[device newCommandQueue];
         info.command_queuePV=(__bridge void*)queue;
         void* view=setup(viewMain,host,PF_GPU_Framework_METAL,true);
+        checkLayerFailure(effectMain,in,effect);
+        checkLayerFailure(viewMain,in,view);
 
         // Private AE buffers require staging uploads through the host allocator.
         static int live=0,liveHost=0,uploads=0;
