@@ -88,9 +88,16 @@ template<class Main> void checkGPU(Main effectMain,Main viewMain,SPBasicSuite& b
         PF_OutData out{};
         PF_GPUDeviceSetupInput input{framework,3};
         PF_GPUDeviceSetupOutput output{};
+#ifdef SAE_METAL_ENABLED
+        // Even without a physical device, distinguish an explicit CPU fallback
+        // from a missing PF_Cmd_GPU_DEVICE_SETUP handler in the packaged binary.
+        output.gpu_data=&gpu;
+        out.out_flags2=PF_OutFlag2_SUPPORTS_GPU_RENDER_F32;
+#endif
         PF_GPUDeviceSetupExtra extra{&input,&output};
         CHECK(fn(PF_Cmd_GPU_DEVICE_SETUP,&in,&out,nullptr,nullptr,&extra)==PF_Err_NONE);
         CHECK(bool(output.gpu_data)==enabled);
+        CHECK(output.gpu_data!=&gpu);
         CHECK(bool(out.out_flags2&PF_OutFlag2_SUPPORTS_GPU_RENDER_F32)==enabled);
         return output.gpu_data;
     };
