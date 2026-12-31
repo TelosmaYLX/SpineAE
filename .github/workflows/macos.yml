@@ -17,7 +17,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        runner: [macos-15, macos-15-intel]
+        runner: [macos-26, macos-15-intel]
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 60
     steps:
@@ -25,22 +25,23 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Prepare Xcode and Adobe SDK
+      - name: Restore private Adobe SDK headers and Rez resources
         env:
-          AE_MAC_SDK_URL: ${{ secrets.AE_MAC_SDK_URL }}
+          AE_MAC_SDK_1: ${{ secrets.AE_MAC_SDK_1 }}
+          AE_MAC_SDK_2: ${{ secrets.AE_MAC_SDK_2 }}
+          AE_MAC_SDK_3: ${{ secrets.AE_MAC_SDK_3 }}
+          AE_MAC_SDK_4: ${{ secrets.AE_MAC_SDK_4 }}
+          AE_MAC_SDK_5: ${{ secrets.AE_MAC_SDK_5 }}
+        run: python3 tools/mac_sdk.py restore "$RUNNER_TEMP/AfterEffectsSDK/Examples"
+
+      - name: Prepare Xcode and dependency cache
         run: |
-          : "${AE_MAC_SDK_URL:?Set AE_MAC_SDK_URL to the signed Adobe Mac SDK 27.0.0 download URL}"
           xcodebuild -version
           xcrun --sdk macosx --find Rez
           ninja --version
-          cd "$RUNNER_TEMP"
-          curl --proto '=https' --fail --silent --show-error --retry 2 --output sdk.zip "$AE_MAC_SDK_URL"
-          echo '7146a6b6bbb77404a6cab8d1aafe53a8554394af4648bbdde49a9e82f7cb8232  sdk.zip' | shasum -a 256 -c -
-          unzip -q sdk.zip 'AfterEffectsSDK/Examples/*'
-          test -f AfterEffectsSDK/Examples/Headers/AE_Effect.h
           echo "AE_SDK=$RUNNER_TEMP/AfterEffectsSDK/Examples" >> "$GITHUB_ENV"
           echo "VCPKG_DEFAULT_BINARY_CACHE=$RUNNER_TEMP/vcpkg-archives" >> "$GITHUB_ENV"
-          mkdir -p vcpkg-archives
+          mkdir -p "$RUNNER_TEMP/vcpkg-archives"
           echo "cache_key=vcpkg-${{ matrix.runner }}-$(xcodebuild -version | tail -1 | awk '{print $NF}')-${{ hashFiles('tools/ocio.cmake') }}" >> "$GITHUB_ENV"
 
       - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
