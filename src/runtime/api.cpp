@@ -4,16 +4,27 @@
 #else
 #include "private.h"
 #endif
+#ifdef _WIN32
 #include <windows.h>
+#else
+#include <malloc/malloc.h>
+#endif
 #include <cstdio>
 
 namespace {
 // The upstream parsers allocate a graph of raw objects before returning SkeletonData.
 // A per-import heap reclaims partial graphs too, e.g. when a bounded binary read fails.
 struct Arena {
-    HANDLE heap=HeapCreate(0,0,0);
     size_t bytes=0,importBytes=0;
+#ifdef _WIN32
+    HANDLE heap=HeapCreate(0,0,0);
     ~Arena() { if (heap) HeapDestroy(heap); }
+    static HANDLE native(Arena* a) { return a?a->heap:GetProcessHeap(); }
+#else
+    malloc_zone_t* heap=malloc_create_zone(0,0);
+    ~Arena() { if (heap) malloc_destroy_zone(heap); }
+    static malloc_zone_t* native(Arena* a) { return a?a->heap:malloc_default_zone(); }
+#endif
 };
 thread_local Arena* importing=nullptr;
 struct ImportScope {
@@ -26,19 +37,28 @@ struct Instance : Arena, adapter::Runtime {};
 // The existing aligned header also has room for the allocation size.
 // Each runtime has one exclusive lease, including during load and teardown.
 struct alignas(16) Block { Arena* arena;size_t bytes; };
-static void* allocate(void* p,size_t size,DWORD flags) {
+static void* allocate(void* p,size_t size,bool clear=false) {
     auto* old=p?static_cast<Block*>(p)-1:nullptr;
     auto* arena=old?old->arena:importing;
     size_t previous=old?old->bytes:0;
-    HANDLE heap=arena?arena->heap:GetProcessHeap();
+    auto heap=Arena::native(arena);
     if (!size) {
         if (arena) arena->bytes-=previous;
+#ifdef _WIN32
         if (old) HeapFree(heap,0,old);
+#else
+        if (old) malloc_zone_free(heap,old);
+#endif
         return nullptr;
     }
     if (size>INT32_MAX) throw std::bad_alloc();
     auto bytes=size+sizeof(Block);
-    auto* result=static_cast<Block*>(old?HeapReAlloc(heap,flags,old,bytes):HeapAlloc(heap,flags,bytes));
+#ifdef _WIN32
+    auto* result=static_cast<Block*>(old?HeapReAlloc(heap,0,old,bytes):HeapAlloc(heap,clear?HEAP_ZERO_MEMORY:0,bytes));
+#else
+    auto* result=static_cast<Block*>(old?malloc_zone_realloc(heap,old,bytes):
+                                     clear?malloc_zone_calloc(heap,1,bytes):malloc_zone_malloc(heap,bytes));
+#endif
     if (!result) throw std::bad_alloc();
     result->arena=arena;result->bytes=bytes;
     if (arena) arena->bytes=arena->bytes-previous+bytes;
@@ -47,10 +67,10 @@ static void* allocate(void* p,size_t size,DWORD flags) {
 
 #if SAE_VERSION >= 37
 class Extension final : public spine::DefaultSpineExtension {
-    void* _alloc(size_t n,const char*,int) override { return allocate(nullptr,n,0); }
-    void* _calloc(size_t n,const char*,int) override { return allocate(nullptr,n,HEAP_ZERO_MEMORY); }
-    void* _realloc(void* p,size_t n,const char*,int) override { return allocate(p,n,0); }
-    void _free(void* p,const char*,int) override { allocate(p,0,0); }
+    void* _alloc(size_t n,const char*,int) override { return allocate(nullptr,n); }
+    void* _calloc(size_t n,const char*,int) override { return allocate(nullptr,n,true); }
+    void* _realloc(void* p,size_t n,const char*,int) override { return allocate(p,n); }
+    void _free(void* p,const char*,int) override { allocate(p,0); }
 };
 
 // Outlive the engine's lazily constructed source cache, including at AEX unload.
@@ -63,7 +83,7 @@ int32_t protect(SaError* error,Function f) noexcept {
     catch (const std::exception& e) {
         if (error) std::snprintf(error->text,sizeof(error->text),"%s",e.what());
     } catch (...) {
-        if (error) std::snprintf(error->text,sizeof(error->text),sae::tr("Spine 运行时错误","Spine runtime error"));
+        if (error) std::snprintf(error->text,sizeof(error->text),"%s",sae::tr("Spine 运行时错误","Spine runtime error"));
     }
     return 0;
 }
@@ -111,9 +131,9 @@ int32_t sample(SaRuntime* runtime,const SaSample* request,SaFrame* frame,SaError
 }
 
 #if SAE_VERSION < 37
-extern "C" void* saMalloc(size_t n) { return allocate(nullptr,n,0); }
-extern "C" void* saRealloc(void* p,size_t n) { return allocate(p,n,0); }
-extern "C" void saFree(void* p) { allocate(p,0,0); }
+extern "C" void* saMalloc(size_t n) { return allocate(nullptr,n); }
+extern "C" void* saRealloc(void* p,size_t n) { return allocate(p,n); }
+extern "C" void saFree(void* p) { allocate(p,0); }
 extern "C" void saInvalid() { throw std::runtime_error(sae::tr("二进制骨架不完整","Incomplete binary skeleton")); }
 #else
 spine::SpineExtension* spine::getDefaultExtension() {
