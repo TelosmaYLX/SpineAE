@@ -79,14 +79,14 @@ jobs:
           path: ${{ env.VCPKG_DEFAULT_BINARY_CACHE }}
           key: ${{ env.cache_key }}
 
-      - name: Mount and test the install image
+      - name: Package and verify the extracted ZIP
         if: steps.sdk.outcome == 'success'
         run: ./tools/package_mac.sh
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: steps.sdk.outcome == 'success'
         with:
-          path: dist/SpineAE-*-macos-${{ matrix.arch }}.dmg
+          path: dist/v*/SpineAE-*-macOS-*-${{ matrix.arch }}.zip
           archive: false
           if-no-files-found: error
           retention-days: 14
