@@ -1,5 +1,6 @@
-#include "gpu_cases.h"
+// Import MacTypes before the GPU test helpers bring sae::Point and sae::Marker into scope.
 #import <Metal/Metal.h>
+#include "gpu_cases.h"
 #include <map>
 #include <mutex>
 
