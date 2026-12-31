@@ -1,0 +1,45 @@
+# AE discovers AEGPs and effects by different CFBundlePackageType values. Both loaders
+# resolve the same private library, so assets, media snapshots and the UI bridge are shared.
+set(package "${dist}/SpineAE")
+set(frameworks "${package}/SpineAE.plugin/Contents/Frameworks")
+set(SAE_SIGN_IDENTITY "-" CACHE STRING "macOS code signing identity (- for local ad hoc signing)")
+find_program(XCRUN xcrun REQUIRED)
+find_program(CODESIGN codesign REQUIRED)
+# A generator expression keeps multi-config generators from inserting an extra
+# Debug/Release directory between the bundle and its Mach-O files.
+set_target_properties(SpineAECore PROPERTIES LIBRARY_OUTPUT_DIRECTORY "$<1:${frameworks}>"
+    BUILD_WITH_INSTALL_NAME_DIR YES INSTALL_NAME_DIR "@rpath" SKIP_BUILD_RPATH YES)
+target_link_options(SpineAECore PRIVATE "LINKER:-exported_symbol,_saeStart" "LINKER:-exported_symbol,_saeDispatch")
+add_custom_command(TARGET SpineAECore POST_BUILD
+    COMMAND "${CODESIGN}" --force --sign "${SAE_SIGN_IDENTITY}" "$<TARGET_FILE:SpineAECore>" VERBATIM)
+
+function(sae_bundle name type folder rpath)
+    set(bundle "${package}/${name}.plugin")
+    set(contents "${bundle}/Contents")
+    set(resource "${contents}/Resources/${name}.rsrc")
+    set(pipl "${CMAKE_CURRENT_SOURCE_DIR}/${folder}/plugin.r")
+    configure_file(Info.plist.in "${contents}/Info.plist" @ONLY)
+    file(CONFIGURE OUTPUT "${contents}/PkgInfo" CONTENT "${type}FXTC")
+    add_custom_command(OUTPUT "${resource}"
+        COMMAND "${CMAKE_COMMAND}" -E make_directory "${contents}/Resources"
+        COMMAND "${XCRUN}" --sdk macosx Rez -useDF -arch "${mac_arch}"
+            -i "${AE_SDK}/Headers" -i "${AE_SDK}/Resources" -i "${CMAKE_CURRENT_BINARY_DIR}"
+            -i "${CMAKE_CURRENT_SOURCE_DIR}/${folder}" "${pipl}" -o "${resource}"
+        DEPENDS "${pipl}" shared/pipl.h "${CMAKE_CURRENT_BINARY_DIR}/shared/version.h"
+            "${AE_SDK}/Resources/AE_General.r" "${AE_SDK}/Headers/AEConfig.h" "${AE_SDK}/Headers/AE_EffectVers.h"
+        VERBATIM)
+    add_library(${name} MODULE "${folder}/entry.cpp" "${resource}")
+    target_include_directories(${name} PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
+    target_link_libraries(${name} PRIVATE SpineAECore sae_sdk)
+    set_target_properties(${name} PROPERTIES PREFIX "" SUFFIX "" OUTPUT_NAME "${name}"
+        LIBRARY_OUTPUT_DIRECTORY "$<1:${contents}/MacOS>"
+        BUILD_WITH_INSTALL_RPATH YES INSTALL_RPATH "@loader_path/${rpath}"
+        LINK_DEPENDS "${resource};${contents}/Info.plist;${contents}/PkgInfo")
+    add_custom_command(TARGET ${name} POST_BUILD
+        COMMAND "${CODESIGN}" --force --sign "${SAE_SIGN_IDENTITY}" "${bundle}"
+        COMMAND "${CODESIGN}" --verify --strict "${bundle}" VERBATIM)
+endfunction()
+
+sae_bundle(SpineAE eFKT effect "../Frameworks")
+sae_bundle(SpineAEConsole AEgx console "../../../SpineAE.plugin/Contents/Frameworks")
+add_dependencies(SpineAE SpineAEConsole)

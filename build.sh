@@ -1,0 +1,10 @@
+#!/bin/sh
+# macOS, one native architecture per build tree. No changes to the AE installation.
+set -eu
+cd "$(dirname "$0")"
+xcrun --sdk macosx --find Rez >/dev/null
+export MACOSX_DEPLOYMENT_TARGET="${MACOSX_DEPLOYMENT_TARGET:-14.0}"
+python3 tools/fetch_spine.py
+cmake -S . -B build-mac -G Ninja -DCMAKE_BUILD_TYPE=Release "$@"
+cmake --build build-mac --parallel
+ctest --test-dir build-mac --output-on-failure

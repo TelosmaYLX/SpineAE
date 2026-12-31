@@ -1,4 +1,4 @@
-#include "AEConfig.h"
+#include "../shared/pipl.h"
 #include "AE_EffectVers.h"
 #include "shared/version.h"
 resource 'PiPL' (16001) {
@@ -6,7 +6,7 @@ resource 'PiPL' (16001) {
         Kind { AEEffect },
         Name { "SpineAE" },
         Category { "SpineAE" },
-        CodeWin64X86 { "EffectMain" },
+        SAE_CODE { "EffectMain" },
         AE_PiPL_Version { 2, 0 },
         AE_Effect_Spec_Version { PF_PLUG_IN_VERSION, PF_PLUG_IN_SUBVERS },
         AE_Effect_Version { SAE_VERSION_NUMBER },
@@ -22,7 +22,7 @@ resource 'PiPL' (16002) {
         Kind { AEEffect },
         Name { "SpineAE" },
         Category { "SpineAE" },
-        CodeWin64X86 { "ViewMain" },
+        SAE_CODE { "ViewMain" },
         AE_PiPL_Version { 2, 0 },
         AE_Effect_Spec_Version { PF_PLUG_IN_VERSION, PF_PLUG_IN_SUBVERS },
         AE_Effect_Version { SAE_VERSION_NUMBER },
