@@ -4,9 +4,6 @@
 namespace sae::ae::project {
 inline double seconds(A_Time t) { return double(t.value)/t.scale; }
 A_Time ticks(double time);
-inline const A_UTF16Char* unicode(const std::wstring& text) {
-    return reinterpret_cast<const A_UTF16Char*>(text.c_str());
-}
 
 // Scoped to one main-thread command or inspection. Never retain a layer or stream across idle calls.
 struct Session {

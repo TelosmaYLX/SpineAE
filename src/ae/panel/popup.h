@@ -1,9 +1,11 @@
 #pragma once
-#include <windows.h>
+#include "shared/window.h"
 #include <string>
 #include <vector>
 
 namespace sae::ae::panel {
+std::vector<std::string> chooseSkeletons(NativeWindow parent,const std::vector<std::string>& names,bool allowAll);
+#ifdef _WIN32
 namespace theme {
 constexpr COLORREF surface=RGB(43,43,43),title=RGB(36,36,36),field=RGB(31,31,31),rim=RGB(78,78,78),
     text=RGB(228,228,228),muted=RGB(172,172,172),blue=RGB(84,172,250),accent=RGB(36,109,174),
@@ -18,7 +20,6 @@ INT_PTR modal(HWND owner,DLGPROC proc,void* data);
 }
 
 void editMenu(HWND edit,LPARAM location);
-std::vector<std::string> chooseSkeletons(HWND parent,const std::vector<std::string>& names,bool allowAll);
 struct Menu {
     struct Item { UINT flags;int id;std::wstring label; };
     std::vector<Item> items;
@@ -26,4 +27,5 @@ struct Menu {
     static Menu choices(const std::vector<std::string>& names,int current);
     int show(HWND owner,POINT anchor,bool alignRight=false,int minWidth=0,int above=0) const;
 };
+#endif
 }

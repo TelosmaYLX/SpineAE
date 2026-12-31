@@ -86,10 +86,10 @@ int manageFiles(const Session& h,Command command,const fs::path& folder,
             if (g.needsImport) ++pending;
             else ++inAE;
         }
-        rows<<L"\n\n"<<file.path.wstring();
+        rows<<L"\n\n"<<wide(file.path.u8string());
         if (!file.skeleton.empty()) rows<<L" · "<<wide(file.skeleton);
         rows<<L"\n"<<g.references.size()<<tr(L" 个主图层 · ",L" main layers · ")<<wide(g.status);
-        if (!g.target.empty()) rows<<L"\n→ "<<g.target.wstring();
+        if (!g.target.empty()) rows<<L"\n→ "<<wide(g.target.u8string());
     }
     std::wostringstream title;
     if (collect) {

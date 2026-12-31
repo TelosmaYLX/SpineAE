@@ -1,11 +1,12 @@
 #include "shared/media.h"
 #include <cstring>
+#include <mutex>
 
 namespace sae::ae {
 namespace {
 std::mutex mutex;
 std::map<std::string,Media> catalog;
-ULONGLONG nextScan=0;
+uint64_t nextScan=0;
 AEGP_ProjectH lastProject=nullptr;
 bool hasMedia=false;
 std::shared_ptr<const WorkingSpace> color=std::make_shared<WorkingSpace>();
@@ -27,8 +28,8 @@ std::string colorText(SPBasicSuite* basic,AEGP_MemHandle handle) {
     auto bytes=takeBytes(basic,handle);
     if (bytes.empty()) return {};
     if (bytes.size()>=2 && !bytes[1]) {
-        auto ptr=reinterpret_cast<const wchar_t*>(bytes.data());
-        return utf8(std::wstring(ptr,wcsnlen(ptr,bytes.size()/sizeof(wchar_t))));
+        auto ptr=reinterpret_cast<const A_UTF16Char*>(bytes.data());
+        return utf8(fromUnicode(ptr,bytes.size()/sizeof(A_UTF16Char)));
     }
     auto ptr=reinterpret_cast<const char*>(bytes.data());
     return {ptr,strnlen(ptr,bytes.size())};
@@ -41,7 +42,15 @@ fs::path footagePath(SPBasicSuite* basic,const FootageSuite& api,AEGP_ItemH item
     if (!item || api->AEGP_GetMainFootageFromItem(item,&footage) || !footage ||
         api->AEGP_GetFootageSignature(footage,&sig) || sig==AEGP_FootageSignature_SOLID ||
         api->AEGP_GetFootagePath(footage,0,AEGP_FOOTAGE_MAIN_FILE_INDEX,&handle)) return {};
-    return takeText(basic,handle);
+    return fs::u8path(utf8(takeText(basic,handle)));
+}
+int compareFootagePaths(const fs::path& a,const fs::path& b) {
+#ifdef _WIN32
+    return _wcsicmp(a.c_str(),b.c_str());
+#else
+    // Distinct assets can differ only by case on a case-sensitive APFS volume.
+    return a.compare(b);
+#endif
 }
 std::string mediaTag(SPBasicSuite* basic,const Suite<AEGP_ItemSuite9>& items,AEGP_ItemH item) {
     AEGP_MemHandle comment=nullptr;
@@ -110,7 +119,7 @@ void refreshMedia(SPBasicSuite* basic,AEGP_PluginID id,MediaScan scan) {
     Suite<AEGP_ProjSuite6> projects(basic,kAEGPProjSuite,kAEGPProjSuiteVersion6);
     AEGP_ProjectH project=nullptr;
     if (projects->AEGP_GetProjectByIndex(0,&project) || !project) return;
-    auto now=GetTickCount64();
+    auto now=milliseconds();
     bool sameProject=project==lastProject;
     static bool colorPending=false;
     static std::optional<AEGP_TimeStamp> scanned;
@@ -206,12 +215,12 @@ std::shared_ptr<Source> frameSource(const Binding& b,double time) {
         Media media;
         uint64_t generation;
         double time;
-        ULONGLONG expires;
+        uint64_t expires;
         std::weak_ptr<Source> source;
     };
     static thread_local std::optional<Batch> pending;
     auto media=requireMedia(b);
-    auto now=GetTickCount64();
+    auto now=milliseconds();
     if (pending && pending->time==time && pending->generation==b.generation &&
         now<pending->expires && pending->media==media)
         if (auto source=pending->source.lock()) return source;

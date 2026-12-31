@@ -110,7 +110,7 @@ AEGP_ItemH findFootageByPath(const Session& h,const FootageSuite& api,const fs::
         AEGP_ItemType type{};
         if (!h.items->AEGP_GetItemType(item,&type) && type==AEGP_ItemType_FOOTAGE) {
             auto existing=footagePath(h.basic,api,item);
-            if (!existing.empty() && _wcsicmp(existing.c_str(),file.c_str())==0) return item;
+            if (!existing.empty() && compareFootagePaths(existing,file)==0) return item;
         }
         AEGP_ItemH next=nullptr;
         SAE_CHECK(h.items->AEGP_GetNextProjItem(project,item,&next));
@@ -371,7 +371,7 @@ int bindSlotTextureFile(Instance& fx,const std::string& slotName,const fs::path&
         ~FootGuard() { if (ref) api->AEGP_DisposeFootage(ref); }
     } pending{api.operator->()};
     if (!item) {
-        if (api->AEGP_NewFootage(h.id,unicode(file.wstring()),nullptr,nullptr,
+        if (api->AEGP_NewFootage(h.id,unicode(wide(file.u8string())),nullptr,nullptr,
                 AEGP_InterpretationStyle_NO_DIALOG_GUESS,nullptr,&pending.ref) || !pending.ref)
             throw std::runtime_error(tr("AE 无法导入 ","AE cannot import ")+file.filename().u8string());
     } else {
@@ -441,7 +441,7 @@ int createReplacementComp(Instance& fx,const std::string& slotName,int width,int
     SAE_CHECK(h.comps->AEGP_GetItemFromComp(comp.comp,&masterCompItem));
     SAE_CHECK(h.items->AEGP_GetItemParentFolder(masterCompItem,&parentFolder));
     SAE_CHECK(h.layers->AEGP_GetLayerSourceItem(fx.layer,&mediaItem));
-    auto baseName=b.file.stem().wstring()+L"_"+wide(slotName)+tr(L" 贴图",L" Texture");
+    auto baseName=wide(b.file.stem().u8string())+L"_"+wide(slotName)+tr(L" 贴图",L" Texture");
     auto compName=uniqueItemName(h,parentFolder,baseName);
     A_long newItemId=0;
     int addedLayerId=0;
