@@ -273,6 +273,14 @@ void allocationPressure(Context& ctx,Factory make) {
     CHECK(ctx.blocks.empty());
 }
 
+// Keep the destructor out of the generic lambda. Apple Clang 16 can omit
+// the definition of a local guard there in Objective-C++ builds.
+template<class Release>
+struct QueueGuard {
+    Release release;
+    ~QueueGuard() { release(); }
+};
+
 template<class Context,class Factory,class Block>
 void cachedFrame(Context& ctx,void* second,Factory make,Block block) {
     auto source=std::make_shared<Source>(fixture());
@@ -306,11 +314,7 @@ void cachedFrame(Context& ctx,void* second,Factory make,Block block) {
         {
             // Release the queue even if starting the second thread fails.
             // Both futures must outlive the barrier or their destructors can deadlock.
-            auto unblock=block(q);
-            struct Guard {
-                decltype(unblock)& release;
-                ~Guard() { release(); }
-            } guard{unblock};
+            QueueGuard<decltype(block(q))> guard{block(q)};
             frame=std::async(std::launch::async,[&]{entered.set_value();work();});
             started.wait();
             pending=frame.wait_for(std::chrono::milliseconds(150));
