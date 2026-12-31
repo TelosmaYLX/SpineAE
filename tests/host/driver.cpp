@@ -2988,7 +2988,9 @@ struct Run {
             auto dir=out/"points";
             preparePoints(dir);
             auto original=out/"original";
-            fs::copy(dir,original,fs::copy_options::recursive);
+            fs::create_directories(original);
+            for (auto file:{"shape.json","shape.atlas","shape.png"})
+                fs::copy_file(dir/file,original/file,fs::copy_options::overwrite_existing);
             layerId=importAsset(h,original/"shape.json");
             auto fx=Instance::find(h,Comp(h).find(layerId));
             auto accept=[](const std::wstring&,bool confirm){return confirm;};
