@@ -133,7 +133,13 @@ Mac 环境见 [macOS 构建与安装](#macos)。以下为 Windows 发行版要�
 
 #### macOS 构建与分发测试
 
-[GitHub Actions](.github/workflows/macos.yml) 在 Apple Silicon 和 Intel 运行器上分别执行 `./build.sh` 和 `./tools/package_mac.sh`。在仓库的 Actions Secrets 中设置 `AE_MAC_SDK_URL`，值为 Adobe 提供的 Mac SDK 27.0.0 临时 HTTPS 下载链接。工作流会校验压缩包的 SHA-256。链接过期后需要更新，用完可删除此 Secret。SDK 和链接均不进入 Git、依赖缓存或分发镜像。
+[GitHub Actions](.github/workflows/macos.yml) 在 Apple Silicon 和 Intel 运行器上分别执行 `./build.sh` 和 `./tools/package_mac.sh`。维护者只需为仓库配置一次 Mac SDK。确认拥有 SDK 使用权限后，用已登录的 GitHub CLI 和 Python 3.10 以上运行以下命令，将仓库名换成自己的目标仓库。
+
+```sh
+python3 tools/mac_sdk.py upload docs/AfterEffectsSDK_27.0_mac/Examples --repo OWNER/REPO
+```
+
+脚本校验 27.0.0 版头文件和 Rez 资源，将其写入五个加密的 Actions Secrets（`AE_MAC_SDK_1` 至 `AE_MAC_SDK_5`）。构建时在临时目录还原并复核 SHA-256，无需保留下载链接。只允许可信工作流使用这些 Secret。SDK 不进入 Git、依赖缓存或分发镜像。
 
 推送到 `feature/macos-plugin` 会触发构建。工作流进入默认分支后也可手动运行。每个架构通过测试后生成一个 DMG，重新挂载镜像，检查签名、资源、执行权限和两个插件的加载顺序。选择与 AE 进程架构相同的镜像，将其中整个 `SpineAE` 目录复制到 AE 的 `Plug-ins/`。镜像附带许可文件。托管运行器通过模拟宿主套件验证入口，AE 内的实际操作和渲染仍需按上一步验收。
 

@@ -133,7 +133,13 @@ The default deployment target is macOS 14. Build one architecture at a time, arm
 
 #### Testing macOS distribution images
 
-[GitHub Actions](.github/workflows/macos.yml) runs `./build.sh` and `./tools/package_mac.sh` on Apple Silicon and Intel runners. Set the repository Actions secret `AE_MAC_SDK_URL` to Adobe's temporary HTTPS download URL for the Mac SDK 27.0.0. The workflow checks the SDK archive's SHA-256. Refresh expired links and remove the secret when finished. The link and SDK stay out of Git, dependency caches and disk images.
+[GitHub Actions](.github/workflows/macos.yml) runs `./build.sh` and `./tools/package_mac.sh` on Apple Silicon and Intel runners. Maintainers with permission to use the Mac SDK can provision a repository once with Python 3.10 or later and an authenticated GitHub CLI. Replace `OWNER/REPO` with the intended repository.
+
+```sh
+python3 tools/mac_sdk.py upload docs/AfterEffectsSDK_27.0_mac/Examples --repo OWNER/REPO
+```
+
+The script verifies the 27.0.0 headers and Rez resources and stores them in five encrypted Actions secrets (`AE_MAC_SDK_1` to `AE_MAC_SDK_5`). Each build restores them in a temporary directory and checks their SHA-256. There is no download URL to renew. Only use these secrets in trusted workflows. The SDK stays out of Git, dependency caches and disk images.
 
 Push to `feature/macos-plugin` to start a build. Manual dispatch is available once the workflow is on the default branch. After testing, each runner creates and mounts a DMG to verify signatures, resources, execute permissions and loading in reverse order. Pick the image matching the AE process architecture. Copy the entire `SpineAE` folder to AE's `Plug-ins/`. The image includes licenses. The runner tests the entry points with mock host suites. Test actual interactions and rendering in AE as described above.
 
