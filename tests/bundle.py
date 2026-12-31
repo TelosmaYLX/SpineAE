@@ -42,14 +42,29 @@ def dependencies(path, arch, core):
     return libs
 
 
-def check(package, version, arch, version_header, expected_metal=None):
+def check_metal(core, expected_library):
+    # This still exercises the shipped library on runners without a Metal device.
+    binary = core.read_bytes()
+    if expected_library:
+        library = Path(expected_library).read_bytes()
+        assert library.startswith(b"MTLB") and library in binary, "Missing compiled Metal library"
+    else:
+        library = binary  # Standalone check on the mounted disk image.
+        assert b"MTLB" in library
+    for entry in (b"spineRasterPlain", b"spineRasterGrouped"):
+        assert entry in library, entry
+
+
+def check(package, version, arch, version_header, expected_library=None):
     defines = dict(line.split()[1:3] for line in version_header.read_text().splitlines()
                    if line.startswith("#define SAE_VERSION_NUMBER "))
     effect_version = struct.pack(">I", int(defines["SAE_VERSION_NUMBER"]))
     core = package / "SpineAE.plugin/Contents/Frameworks/libSpineAECore.dylib"
     metal = any("/Metal.framework/" in lib for lib in dependencies(core, arch, core))
-    if expected_metal is not None:
-        assert metal == expected_metal, "Metal linkage differs from the build settings"
+    if expected_library is not None:
+        assert metal == bool(expected_library), "Metal linkage differs from the build settings"
+    if metal:
+        check_metal(core, expected_library)
     code = {"arm64": b"ma64", "x86_64": b"mi64"}[arch]
     for name, kind, entries in (
         ("SpineAEConsole", "AEgx", {16000: ("EntryPointFunc", None)}),
@@ -80,5 +95,5 @@ def check(package, version, arch, version_header, expected_metal=None):
 
 
 if __name__ == "__main__":
-    expected = bool(int(sys.argv[5])) if len(sys.argv) > 5 else None
+    expected = sys.argv[5] if len(sys.argv) > 5 else None
     check(Path(sys.argv[1]), sys.argv[2], sys.argv[3], Path(sys.argv[4]), expected)
