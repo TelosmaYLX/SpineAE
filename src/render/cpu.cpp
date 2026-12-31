@@ -48,7 +48,9 @@ int hitSlot(const SaFrame& frame,const Transform& matrix,const std::vector<Textu
                 auto p=matrix.map(src.x,src.y);
                 v[k]={p.x,p.y,src.u,src.v};
             }
-            if (!prepareTriangle(triangle,draw.patch)) continue;
+            float area=raster::edge(v[0],v[1],v[2].x,v[2].y);
+            if (!area || !std::isfinite(area)) continue;
+            if (area<0) std::swap(v[1],v[2]);
             float u,w;
             if (!raster::coords(triangle,point.x,point.y,&u,&w)) continue;
             if (replaced) return draw.slot;
@@ -57,7 +59,7 @@ int hitSlot(const SaFrame& frame,const Transform& matrix,const std::vector<Textu
             auto held=page.stream?page.region(p.x,p.y,p.w,p.h):nullptr;
             auto& pixels=held?*held:page;
             auto texture=pageView(pixels,pixels.rgba.data(),bool(held));
-            if (raster::fetch(texture,u,w,filter==Filter::nearest,triangle.footprint,draw.patch).a>0) return draw.slot;
+            if (raster::fetch(texture,u,w,filter==Filter::nearest,textureLod(v,area,draw.patch),draw.patch).a>0) return draw.slot;
         }
     }
     return -1;

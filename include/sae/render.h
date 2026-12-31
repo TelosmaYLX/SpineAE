@@ -57,7 +57,7 @@ struct Slice {
     // Output coverage excludes the backdrop needed only for blend evaluation.
     Bounds bounds(const Projected&) const;
 };
-bool prepareTriangle(Triangle&,const SaPatch&);
+float textureLod(const SaVertex* v,float area,const SaPatch& patch);
 class Plan {
 public:
     static constexpr int tileSize=16;

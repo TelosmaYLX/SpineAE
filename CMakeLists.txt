@@ -94,8 +94,8 @@ target_link_libraries(sae_engine PUBLIC sae_assets sae_time sae_geometry)
 add_library(sae_render STATIC src/render/plan.cpp src/render/cpu.cpp)
 target_link_libraries(sae_render PUBLIC sae_geometry sae_assets)
 if(APPLE)
-    # Match the Metal shader's rounding of barycentric UVs. Apple Silicon
-    # otherwise fuses multiply-adds, moving samples on high-resolution atlases.
+    # Keep implicit contraction off on both paths. The shared shader
+    # explicitly fuses the terms that need identical UV rounding.
     target_compile_options(sae_render PRIVATE -ffp-contract=off)
 endif()
 option(SAE_CUDA "Embed the native CUDA kernel" ${WIN32})

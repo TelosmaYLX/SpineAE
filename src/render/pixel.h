@@ -35,6 +35,9 @@ typedef long Offset;
 #define SAE_DEFAULT(x) =x
 namespace sae { namespace raster {
 using Offset=long long;
+#ifdef __APPLE__
+using std::fma;
+#endif
 #endif
 typedef SaColor Color;
 SAE_INLINE Color rgba(float r,float g,float b,float a) {
@@ -212,6 +215,15 @@ SAE_INLINE float edge(SAE_IN(SaVertex) a,SAE_IN(SaVertex) b,float x,float y) {
 SAE_INLINE bool inside(float w,SAE_IN(SaVertex) a,SAE_IN(SaVertex) b) {
     return w>0 || (w==0 && (b.y<a.y || (b.y==a.y && b.x>a.x)));
 }
+SAE_INLINE float weightedUV(float a,float b,float c,float w0,float w1,float w2) {
+#if defined(__METAL_VERSION__) || defined(__APPLE__)
+    // Some Metal drivers contract the first two terms in either order.
+    // Specify exactly which products are rounded together on both Mac paths.
+    return fma(c,w2,fma(a,w0,b*w1));
+#else
+    return a*w0+b*w1+c*w2;
+#endif
+}
 SAE_INLINE bool coords(SAE_IN(Triangle) tri,float x,float y,SAE_THREAD float* u,SAE_THREAD float* v) {
     SaVertex a=tri.v[0],b=tri.v[1],c=tri.v[2];
     float w0=edge(b,c,x,y);
@@ -220,10 +232,9 @@ SAE_INLINE bool coords(SAE_IN(Triangle) tri,float x,float y,SAE_THREAD float* u,
     if (!inside(w1,c,a)) return false;
     float w2=edge(a,b,x,y);
     if (!inside(w2,a,b)) return false;
-    float u0=a.u*w0,u1=b.u*w1,u2=c.u*w2;
-    float v0=a.v*w0,v1=b.v*w1,v2=c.v*w2;
-    *u=(u0+u1+u2)*tri.invArea;
-    *v=(v0+v1+v2)*tri.invArea;
+    float inv=1/(w0+w1+w2);
+    *u=weightedUV(a.u,b.u,c.u,w0,w1,w2)*inv;
+    *v=weightedUV(a.v,b.v,c.v,w0,w1,w2)*inv;
     return true;
 }
 SAE_INLINE void sampleOffset(int count,int sample,SAE_THREAD float* dx,SAE_THREAD float* dy) {
