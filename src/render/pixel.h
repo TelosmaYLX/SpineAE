@@ -1,17 +1,27 @@
 #pragma once
-// Shared CPU, CUDA and OpenCL sample math. UVs are normalized and colors are PMA.
-#ifdef __OPENCL_C_VERSION__
-#define SAE_INLINE static inline
-#define SAE_GLOBAL __global
+// Shared sample math. UVs are normalized and colors are PMA.
+#if defined(__OPENCL_C_VERSION__) || defined(__METAL_VERSION__)
+#define SAE_PACKET
 #define SAE_IN(T) T
 #define SAE_DEFAULT(x)
+typedef long Offset;
+#ifdef __METAL_VERSION__
+#define SAE_INLINE inline
+#define SAE_GLOBAL device
+#define SAE_THREAD thread
+#define SAE_UNIFORM(T) constant T&
+#else
+#define SAE_INLINE static inline
+#define SAE_GLOBAL __global
+#define SAE_THREAD
+#define SAE_UNIFORM(T) T
+#endif
 #define floorf floor
 #define ceilf ceil
 #define fminf fmin
 #define fmaxf fmax
 #define fabsf fabs
 #define sqrtf sqrt
-typedef long Offset;
 #else
 #ifdef __CUDACC__
 #define SAE_INLINE __device__ __forceinline__
@@ -20,6 +30,7 @@ typedef long Offset;
 #define SAE_INLINE inline
 #endif
 #define SAE_GLOBAL
+#define SAE_THREAD
 #define SAE_IN(T) const T&
 #define SAE_DEFAULT(x) =x
 namespace sae { namespace raster {
@@ -160,7 +171,7 @@ SAE_INLINE Color tintColor(Color c,Color l,Color d) {
             (c.b*l.b+(c.a-c.b)*d.b)*l.a,c.a*l.a);
 }
 
-#ifdef __cplusplus
+#ifndef SAE_PACKET
 template<class Paint>
 SAE_INLINE Color tint(Color c,const Paint& m) { return tintColor(c,m.light,m.dark); }
 #endif
@@ -201,7 +212,7 @@ SAE_INLINE float edge(SAE_IN(SaVertex) a,SAE_IN(SaVertex) b,float x,float y) {
 SAE_INLINE bool inside(float w,SAE_IN(SaVertex) a,SAE_IN(SaVertex) b) {
     return w>0 || (w==0 && (b.y<a.y || (b.y==a.y && b.x>a.x)));
 }
-SAE_INLINE bool coords(SAE_IN(Triangle) tri,float x,float y,float* u,float* v) {
+SAE_INLINE bool coords(SAE_IN(Triangle) tri,float x,float y,SAE_THREAD float* u,SAE_THREAD float* v) {
     SaVertex a=tri.v[0],b=tri.v[1],c=tri.v[2];
     float w0=edge(b,c,x,y);
     if (!inside(w0,b,c)) return false;
@@ -214,7 +225,7 @@ SAE_INLINE bool coords(SAE_IN(Triangle) tri,float x,float y,float* u,float* v) {
     *v=(a.v*w0+b.v*w1+c.v*w2)*inv;
     return true;
 }
-SAE_INLINE void sampleOffset(int count,int sample,float* dx,float* dy) {
+SAE_INLINE void sampleOffset(int count,int sample,SAE_THREAD float* dx,SAE_THREAD float* dy) {
     if (count==1) { *dx=.5f; *dy=.5f; return; }
     if (count==2) { *dx=*dy=sample?.75f:.25f; return; }
     *dx=sample==0?.375f:sample==1?.875f:sample==2?.125f:.625f;
@@ -229,10 +240,10 @@ typedef struct Scene {
     int samples,nearest,front,straight;
     SAE_GLOBAL const SaGroup* groups;
     float quantum SAE_DEFAULT(0);
-#ifdef __OPENCL_C_VERSION__
-    __global const ulong* offsets;
-    __global const uchar* atlas;
-    __global const uchar* packet;
+#ifdef SAE_PACKET
+    SAE_GLOBAL const ulong* offsets;
+    SAE_GLOBAL const uchar* atlas;
+    SAE_GLOBAL const uchar* packet;
 #endif
 } Scene;
 
@@ -242,7 +253,7 @@ typedef struct Layers {
     Color saved[SA_MAX_DEPTH];
     unsigned current;
 } Layers;
-SAE_INLINE Color closeGroups(const Layers* stack,SAE_GLOBAL const SaGroup* groups,Color c,unsigned parent) {
+SAE_INLINE Color closeGroups(SAE_THREAD const Layers* stack,SAE_GLOBAL const SaGroup* groups,Color c,unsigned parent) {
     for (unsigned i=stack->current;i!=parent;) {
         SAE_IN(SaGroup) g=groups[i-1];
         c=blend(stack->saved[g.depth-1],tintColor(c,g.light,g.dark),g.blend,g.amount);
@@ -250,7 +261,7 @@ SAE_INLINE Color closeGroups(const Layers* stack,SAE_GLOBAL const SaGroup* group
     }
     return c;
 }
-SAE_INLINE Color enterGroup(Layers* stack,SAE_GLOBAL const SaGroup* groups,unsigned next,Color dst) {
+SAE_INLINE Color enterGroup(SAE_THREAD Layers* stack,SAE_GLOBAL const SaGroup* groups,unsigned next,Color dst) {
     if (stack->current==next) return dst;
     unsigned a=stack->current,b=next;
     while (a!=b) {
@@ -268,7 +279,8 @@ SAE_INLINE Color enterGroup(Layers* stack,SAE_GLOBAL const SaGroup* groups,unsig
     return dst;
 }
 
-SAE_INLINE Color evaluate(SAE_IN(Scene) scene,Tile tile,float x,float y,Color* backgrounds,float* opacity,bool grouped) {
+SAE_INLINE Color evaluate(SAE_IN(Scene) scene,Tile tile,float x,float y,SAE_THREAD Color* backgrounds,
+                          SAE_THREAD float* opacity,bool grouped) {
     Color dst={0};
     Layers stack;
     stack.current=0;
@@ -279,11 +291,11 @@ SAE_INLINE Color evaluate(SAE_IN(Scene) scene,Tile tile,float x,float y,Color* b
         float u,v;
         if (!coords(tri,x,y,&u,&v)) continue;
         SAE_IN(Material) m=scene.materials[tri.material];
-#ifdef __OPENCL_C_VERSION__
-        // cl_mem is opaque. Only the kernel can resolve offsets to device addresses.
+#ifdef SAE_PACKET
+        // The host holds opaque buffers. Only the kernel can resolve device addresses.
         PageView page=scene.pages[m.page];
         ulong offset=scene.offsets[m.page];
-        if (offset==ULONG_MAX) continue;
+        if (offset==~(ulong)0) continue;
         page.rgba=(page.windowed?scene.packet:scene.atlas)+offset;
 #else
         const auto& page=scene.pages[m.page];
@@ -292,7 +304,9 @@ SAE_INLINE Color evaluate(SAE_IN(Scene) scene,Tile tile,float x,float y,Color* b
         if (scene.front && m.foreground && !foreground) {
             // The split may be inside a group. Resolve the background without
             // actually closing the open groups needed for the complete image.
-            *backgrounds=plus(*backgrounds,grouped?closeGroups(&stack,scene.groups,dst,0):dst);
+            Color back=dst;
+            if (grouped) back=closeGroups(&stack,scene.groups,dst,0);
+            *backgrounds=plus(*backgrounds,back);
             foreground=true;
         }
         if (grouped) dst=enterGroup(&stack,scene.groups,m.group,dst);
@@ -339,7 +353,34 @@ SAE_INLINE Color shade(SAE_IN(Scene) scene,Tile tile,int x,int y,bool grouped) {
     }
     return color;
 }
-#ifdef __cplusplus
+#ifdef SAE_PACKET
+#include "layout.h"
+// Both buffer-based kernels read the same packet and write AE's pitched BGRA world.
+SAE_INLINE void rasterize(SAE_GLOBAL const uchar* packet,SAE_GLOBAL const uchar* atlas,
+                          SAE_GLOBAL uchar* dst,SAE_UNIFORM(Dispatch) d,int x,int y,int tileSize,bool grouped) {
+    if (x>=d.width || y>=d.height) return;
+    Scene scene={(SAE_GLOBAL const Triangle*)(packet+d.triangles),
+                 (SAE_GLOBAL const Material*)(packet+d.materials),
+                 (SAE_GLOBAL const unsigned*)(packet+d.refs),
+                 (SAE_GLOBAL const PageView*)(packet+d.pages),
+                 d.samples,d.nearest,d.front,d.straight,
+                 (SAE_GLOBAL const SaGroup*)(packet+d.groups),d.quantum,
+                 (SAE_GLOBAL const ulong*)(packet+d.offsets),atlas,packet};
+    SAE_GLOBAL const Tile* tiles=(SAE_GLOBAL const Tile*)(packet+d.tiles);
+    Tile tile=tiles[(y/tileSize)*d.columns+x/tileSize];
+    Color c=shade(scene,tile,x,y,grouped);
+    SAE_GLOBAL Color* row=(SAE_GLOBAL Color*)(dst+(size_t)y*d.stride);
+    row[x]=rgba(c.b,c.g,c.r,c.a);
+}
+#undef SAE_PACKET
+#undef SAE_UNIFORM
+#undef floorf
+#undef ceilf
+#undef fminf
+#undef fmaxf
+#undef fabsf
+#undef sqrtf
+#else
 #ifndef __CUDACC__
 inline Color pixel(const Scene& scene,Tile tile,int x,int y) {
     return shade(scene,tile,x,y,scene.groups!=nullptr);
@@ -349,5 +390,6 @@ inline Color pixel(const Scene& scene,Tile tile,int x,int y) {
 #endif
 #undef SAE_INLINE
 #undef SAE_GLOBAL
+#undef SAE_THREAD
 #undef SAE_IN
 #undef SAE_DEFAULT

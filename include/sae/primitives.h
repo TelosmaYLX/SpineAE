@@ -32,12 +32,12 @@ typedef struct SaGroup {
     float amount;
 } SaGroup;
 enum { SA_MAX_DEPTH=32 };
-#if defined(__cplusplus) || defined(__OPENCL_C_VERSION__)
-#ifdef __cplusplus
+#if defined(__cplusplus) || defined(__OPENCL_C_VERSION__) || defined(__METAL_VERSION__)
+#if defined(__OPENCL_C_VERSION__) || defined(__METAL_VERSION__)
+#define SAE_INIT(x)
+#else
 namespace sae {
 #define SAE_INIT(x) =x
-#else
-#define SAE_INIT(x)
 #endif
 typedef struct Tile { unsigned start,count,firstFront; } Tile;
 typedef struct Triangle { SaVertex v[3]; unsigned material; float footprint; } Triangle;
@@ -45,6 +45,8 @@ typedef struct Material { SaColor light,dark; int page,blend,foreground; unsigne
 typedef struct PageView {
 #ifdef __OPENCL_C_VERSION__
     __global const unsigned char* rgba;
+#elif defined(__METAL_VERSION__)
+    device const unsigned char* rgba;
 #else
     const unsigned char* rgba=nullptr;
 #endif
@@ -61,7 +63,7 @@ typedef struct PageView {
     float refWidth SAE_INIT(0),refHeight SAE_INIT(0);
 } PageView;
 #undef SAE_INIT
-#ifdef __cplusplus
+#if !defined(__OPENCL_C_VERSION__) && !defined(__METAL_VERSION__)
 }
 #endif
 #endif
